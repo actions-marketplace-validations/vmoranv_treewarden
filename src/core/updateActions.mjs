@@ -121,7 +121,8 @@ export function updateActions({ root, only, resolve: resolver = defaultResolveRe
     const current = normalizePin(pins[action]);
     let resolved;
     try {
-      resolved = resolver(action, current.ref);
+      // Refresh to the upstream latest semver tag (not the currently pinned ref).
+      resolved = resolver(action, null);
     } catch (err) {
       errors.push({ action, message: err && err.message ? err.message : String(err) });
       continue;

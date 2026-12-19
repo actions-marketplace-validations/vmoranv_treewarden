@@ -80,7 +80,7 @@ test('updateActions rewrites a legacy string pin to {ref, sha} and regenerates t
   assert.match(yaml, new RegExp(`uses: actions/checkout@${SHA('b')} # v7`));
 });
 
-test('updateActions passes the existing ref to the resolver and skips null resolutions', () => {
+test('updateActions resolves the latest release (ignores existing ref) and skips null resolutions', () => {
   const root = tmpRepo();
   writePolicy(root, {
     'actions/checkout': { ref: 'v6', sha: SHA('1') },
@@ -92,15 +92,15 @@ test('updateActions passes the existing ref to the resolver and skips null resol
     resolve: (action, ref) => {
       seen.push([action, ref]);
       if (action === 'vmoranv/treewarden') return null;
-      return { ref: 'v6', sha: SHA('3') };
+      return { ref: 'v7', sha: SHA('3') };
     },
   });
   assert.deepEqual(seen, [
-    ['actions/checkout', 'v6'],
+    ['actions/checkout', null],
     ['vmoranv/treewarden', null],
   ]);
   assert.deepEqual(result.changes, [
-    { action: 'actions/checkout', from: { ref: 'v6', sha: SHA('1') }, to: { ref: 'v6', sha: SHA('3') } },
+    { action: 'actions/checkout', from: { ref: 'v6', sha: SHA('1') }, to: { ref: 'v7', sha: SHA('3') } },
   ]);
   assert.deepEqual(result.skipped, ['vmoranv/treewarden']);
   const doc = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
