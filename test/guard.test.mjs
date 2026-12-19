@@ -276,3 +276,23 @@ test('guard denies cross-module import via static template literal specifier', (
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(out.hookSpecificOutput.permissionDecisionReason, /must not import each other/);
 });
+
+test('guard reads treewarden.json at runtime (policy edit without sync)', () => {
+  const root = setupRepo('claude');
+  // Before the edit, extra.js is a stray root file.
+  const before = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'extra.js'), content: '' },
+  });
+  assert.equal(JSON.parse(before.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  const p = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
+  p.layout.allow.push('extra.js');
+  writeFileSync(join(root, 'treewarden.json'), JSON.stringify(p, null, 2));
+  // No sync: the guard must pick up the new policy on the next call.
+  const after = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'extra.js'), content: '' },
+  });
+  assert.equal(after.code, 0, after.stderr);
+  assert.equal(after.stdout, '');
+});

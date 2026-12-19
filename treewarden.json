@@ -3,7 +3,9 @@
   "version": 1,
   "preset": "ts-service",
   "language": "js",
-  "agents": ["claude"],
+  "agents": [
+    "claude"
+  ],
   "description": "One policy, every agent — repo structure guardrails at org scale",
   "layout": {
     "allow": [
@@ -86,7 +88,23 @@
   },
   "integrations": {
     "agentsMd": true,
-    "ci": true,
+    "ci": {
+      "enabled": true,
+      "actionPins": {
+        "actions/checkout": {
+          "ref": "v7.0.1",
+          "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        "actions/setup-node": {
+          "ref": "v7.2.0",
+          "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+        },
+        "vmoranv/treewarden": {
+          "ref": "v1.0.6",
+          "sha": "7d58b25fe3a1ac322dff01c37f98d392b3883566"
+        }
+      }
+    },
     "dependencyCruiser": true
   }
 }

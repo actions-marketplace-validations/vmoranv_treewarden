@@ -136,7 +136,7 @@ test('AGENTS.md notes above the generated block survive sync', () => {
   assert.equal(after.indexOf('treewarden:end') < after.indexOf('Keep.'), true);
 });
 
-test('guard source embeds $-patterns in policy strings verbatim', () => {
+test('guard source does not embed policy data (guard reads treewarden.json at runtime)', () => {
   const policy = normalizePolicy({
     version: 1,
     preset: 'ts-lib',
@@ -145,7 +145,9 @@ test('guard source embeds $-patterns in policy strings verbatim', () => {
     exceptions: [{ path: 'x.js', rule: 'layout', reason: 'uses $& and $1', owner: 'team' }],
   });
   const src = guardSource(policy);
-  assert.match(src, /uses \$& and \$1/);
+  assert.equal(src, guardSource(policy));
+  assert.equal(src.includes('uses $& and $1'), false);
+  assert.equal(src.includes('/*__TREEWARDEN_POLICY__*/'), false);
 });
 
 test('dependency-cruiser config uses modules.root without duplicating src and honors isolated:false', () => {
@@ -567,9 +569,8 @@ test('guardSource does not embed .gitignore; guard reads it at runtime', () => {
   const policy = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
   const src = guardSource(policy, root);
   // The guard template itself may mention .gitignore (it reads the file at runtime);
-  // what must not happen is embedding the repo's patterns into the generated policy literal.
-  const embedded = src.slice(src.indexOf('/*__TREEWARDEN_POLICY__*/'));
-  assert.equal(embedded.includes('gitignore'), false, 'gitignore must not be embedded in guard policy');
+  // what must not happen is embedding the repo's patterns into the generated guard.
+  assert.equal(src.includes('/*__TREEWARDEN_POLICY__*/'), false);
   assert.equal(src.includes('"*.tmp"'), false);
   assert.equal(src.includes('"logs/**"'), false);
   assert.equal(src.includes('"keep.tmp"'), false);

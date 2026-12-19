@@ -17,19 +17,7 @@ const CURSOR_HOOK_TIMEOUT = 10;
 
 // `root` is kept for callers; .gitignore is read by the guard at runtime (guardRoot()/repo root).
 export function guardSource(policy, root) {
-  const template = readFileSync(TEMPLATE_PATH, 'utf8');
-  const embedded = JSON.stringify({
-    layout: policy.layout,
-    modules: policy.modules,
-    guard: policy.guard,
-    exceptions: policy.exceptions,
-    ratchet: policy.ratchet,
-  });
-  const placeholder = '/*__TREEWARDEN_POLICY__*/ null';
-  const at = template.indexOf(placeholder);
-  if (at === -1) throw new Error('guard template is missing the policy placeholder');
-  // slice, not String.replace: replacement strings interpret $-patterns (e.g. "$&" in a policy reason).
-  return template.slice(0, at) + embedded + template.slice(at + placeholder.length);
+  return readFileSync(TEMPLATE_PATH, 'utf8');
 }
 
 export function agentsMdBlock(policy) {
