@@ -9,7 +9,7 @@ import { writeIfChanged } from './core/util.mjs';
 import { updateActions } from './core/updateActions.mjs';
 
 const BOOLEAN_FLAGS = new Set(['force', 'verbose', 'strict', 'update', 'help', 'audit', 'full']);
-const SCHEMA_URL = 'https://raw.githubusercontent.com/vmoranv/treewarden/master/schema/treewarden.schema.json';
+const SCHEMA_URL = 'https://raw.githubusercontent.com/vmoranv/treewarden/v1/schema/treewarden.schema.json';
 const pos = (v) => `${v.file}${v.line ? ':' + v.line : ''}`;
 
 function parseArgs(argv) {

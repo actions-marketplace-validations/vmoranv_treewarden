@@ -8,6 +8,8 @@ import { compileGlob } from '../src/core/util.mjs';
 import { normalizePolicy } from '../src/core/policy.mjs';
 import { boundaryViolations, layoutViolations } from '../src/core/scan.mjs';
 import { driftEntries, guardSource, expectedOutputs } from '../src/core/generate.mjs';
+import * as generate from '../src/core/generate.mjs';
+import { loadBaseline, saveBaseline } from '../src/core/ratchet.mjs';
 
 function tmpRepo() {
   return mkdtempSync(join(tmpdir(), 'tw-test-'));
@@ -319,10 +321,24 @@ test('doctor MISSes an existing but invalid baseline', () => {
   let res = cli(root, ['doctor']);
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /MISS invalid baseline \.treewarden\/baseline\.json/);
-  put(root, '.treewarden/baseline.json', JSON.stringify({ version: 1, frozen: [42] }));
+  put(root, '.treewarden/baseline.json', JSON.stringify({ version: 2, frozen: [42] }));
   res = cli(root, ['doctor']);
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /MISS invalid baseline \.treewarden\/baseline\.json/);
+});
+
+test('loadBaseline rejects version 1 baselines; saveBaseline writes version 2 keys with line', () => {
+  const root = tmpRepo();
+  const policy = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
+  put(root, '.treewarden/baseline.json', JSON.stringify({ version: 1, frozen: [] }));
+  assert.throws(() => loadBaseline(root, policy), /version 2/);
+  saveBaseline(root, policy, [
+    { rule: 'layout', file: 'a.js', line: 3, detail: 'd' },
+    { rule: 'layout', file: 'b.js' },
+  ]);
+  const saved = JSON.parse(readFileSync(join(root, '.treewarden/baseline.json'), 'utf8'));
+  assert.equal(saved.version, 2);
+  assert.deepEqual(saved.frozen, ['layout|a.js|3|d', 'layout|b.js|0|']);
 });
 
 test('unknown command exits 2 with an error message', () => {
@@ -529,16 +545,52 @@ test('boundary scanner flags cross-module imports through static template litera
   );
 });
 
-test('guardSource embeds root .gitignore patterns and defaults to none without root', () => {
+test('guardSource does not embed .gitignore; guard reads it at runtime', () => {
   const root = tmpRepo();
   put(root, '.gitignore', '# c\n\nlogs/\n*.tmp\nsecret.txt\n/root.txt\n!keep.tmp\n');
   const policy = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
   const src = guardSource(policy, root);
-  for (const g of ['logs/**', '**/logs/**', '*.tmp', '**/*.tmp', 'secret.txt', '**/secret.txt', 'root.txt']) {
-    assert.equal(src.includes(JSON.stringify(g)), true, `expected ${g}`);
+  // The guard template itself may mention .gitignore (it reads the file at runtime);
+  // what must not happen is embedding the repo's patterns into the generated policy literal.
+  const embedded = src.slice(src.indexOf('/*__TREEWARDEN_POLICY__*/'));
+  assert.equal(embedded.includes('gitignore'), false, 'gitignore must not be embedded in guard policy');
+  assert.equal(src.includes('"*.tmp"'), false);
+  assert.equal(src.includes('"logs/**"'), false);
+  assert.equal(src.includes('"keep.tmp"'), false);
+  assert.equal('gitignoreGlobs' in generate, false);
+});
+test('AGENTS.md block lists only applicable generated files', () => {
+  const root = tmpRepo();
+  const policy = normalizePolicy(
+    { version: 1, preset: 'ts-lib', language: 'js', agents: ['cursor'], integrations: { ci: false } },
+    { language: 'js', agents: ['cursor'] }
+  );
+  const block = expectedOutputs(root, policy).find((o) => o.file === 'AGENTS.md').apply(root);
+  const generatedLine = block.split('\n').find((l) => l.includes('Do not edit generated files'));
+  assert.match(generatedLine, /\.cursor\/\*\*/);
+  assert.match(generatedLine, /this block/);
+  assert.doesNotMatch(generatedLine, /\.claude\/\*\*/);
+  assert.doesNotMatch(generatedLine, /\.github\/workflows\/treewarden\.yml/);
+  assert.doesNotMatch(generatedLine, /\.dependency-cruiser\.cjs/);
+  const full = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude', 'cursor'],
+    integrations: { ci: true, dependencyCruiser: true },
+  });
+  const fullRoot = tmpRepo();
+  const fullBlock = expectedOutputs(fullRoot, full).find((o) => o.file === 'AGENTS.md').apply(fullRoot);
+  const fullLine = fullBlock.split('\n').find((l) => l.includes('Do not edit generated files'));
+  for (const p of ['`.claude/**`', '`.cursor/**`', '`.github/workflows/treewarden.yml`', '`.dependency-cruiser.cjs`', 'this block']) {
+    assert.equal(fullLine.includes(p), true, `expected ${p} in generated-files line`);
   }
-  assert.equal(src.includes('keep.tmp'), false, 'negation lines are skipped');
-  assert.equal(src.includes('comment'), false);
-  const bare = guardSource(policy);
-  assert.match(bare, /"gitignore":\[\]/);
+  // claude-only policy does not mention .cursor or dependency-cruiser
+  const claudeOnly = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'], integrations: { ci: false } });
+  const claudeRoot = tmpRepo();
+  const claudeBlock = expectedOutputs(claudeRoot, claudeOnly).find((o) => o.file === 'AGENTS.md').apply(claudeRoot);
+  const claudeLine = claudeBlock.split('\n').find((l) => l.includes('Do not edit generated files'));
+  assert.match(claudeLine, /\.claude\/\*\*/);
+  assert.doesNotMatch(claudeLine, /\.cursor\/\*\*/);
+  assert.doesNotMatch(claudeLine, /\.dependency-cruiser\.cjs/);
 });

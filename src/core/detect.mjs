@@ -35,6 +35,30 @@ export function defaultPreset(language, root) {
   }
 }
 
+export function detectAliases(root) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+  const paths = raw && raw.compilerOptions && raw.compilerOptions.paths;
+  if (!paths || typeof paths !== 'object' || Array.isArray(paths)) return {};
+  const out = {};
+  for (const key of Object.keys(paths).sort()) {
+    const value = paths[key];
+    if (!key.endsWith('/*')) continue;
+    if (!Array.isArray(value) || value.length !== 1 || typeof value[0] !== 'string') continue;
+    if (!value[0].endsWith('/*')) continue;
+    const aliasKey = key.slice(0, -2).replace(/\/+$/, '');
+    const target = value[0].slice(0, -2).replace(/^\.\//, '').replace(/\/+$/, '');
+    if (!aliasKey || !target || target.startsWith('/') || /^[A-Za-z]:\//.test(target)) continue;
+    if (target.split('/').some((seg) => seg === '..')) continue;
+    out[aliasKey] = target;
+  }
+  return out;
+}
+
 export function detectAgents(root) {
   const agents = [];
   if (

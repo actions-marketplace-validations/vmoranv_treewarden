@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 export function violationKey(v) {
-  return `${v.rule}|${v.file}|${v.detail || ''}`;
+  return `${v.rule}|${v.file}|${v.line ?? 0}|${v.detail || ''}`;
 }
 
 export function loadBaseline(root, policy) {
@@ -16,11 +16,13 @@ export function loadBaseline(root, policy) {
   }
   if (
     !data ||
-    data.version !== 1 ||
+    data.version !== 2 ||
     !Array.isArray(data.frozen) ||
     data.frozen.some((k) => typeof k !== 'string')
   ) {
-    throw new Error(`invalid baseline ${policy.ratchet.baseline}: expected {"version":1,"frozen":[strings]}`);
+    throw new Error(
+      `invalid baseline ${policy.ratchet.baseline}: expected version 2 format {"version":2,"frozen":[strings]} (re-run \`treewarden ratchet --update\` to regenerate)`
+    );
   }
   return new Set(data.frozen);
 }
@@ -29,7 +31,7 @@ export function saveBaseline(root, policy, violations) {
   const file = resolve(root, policy.ratchet.baseline);
   const keys = [...new Set(violations.map(violationKey))].sort();
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ version: 1, frozen: keys }, null, 2) + '\n');
+  writeFileSync(file, JSON.stringify({ version: 2, frozen: keys }, null, 2) + '\n');
   return keys.length;
 }
 

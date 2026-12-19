@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { detectAgents, detectLanguage } from './detect.mjs';
+import { detectAgents, detectAliases, detectLanguage } from './detect.mjs';
 
 const COMMON_ALLOW = [
   '.gitignore',
@@ -444,7 +444,7 @@ export function normalizePolicy(raw, ctx = {}) {
   const modules = { ...preset.modules, ...(raw.modules || {}) };
   modules.root = normalizeRelativePath(modules.root, 'modules.root');
   modules.isolated = modules.isolated !== false;
-  modules.aliases = normalizeAliases(raw.modules?.aliases ?? {}, 'modules.aliases');
+  modules.aliases = normalizeAliases(raw.modules?.aliases ?? ctx.aliases ?? {}, 'modules.aliases');
 
   if (raw.guard !== undefined) {
     assertObject(raw.guard, 'guard');
@@ -542,6 +542,7 @@ export function loadPolicy(root) {
   return normalizePolicy(raw, {
     language: detectLanguage(root),
     agents: detectAgents(root),
+    aliases: detectAliases(root),
   });
 }
 

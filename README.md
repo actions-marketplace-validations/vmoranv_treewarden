@@ -44,10 +44,12 @@ The plugin ships the `treewarden` skill (setup + maintenance workflow). Hook enf
 | `init [--preset P] [--language L] [--agent claude,cursor] [--force]` | create `treewarden.json` from a preset and sync |
 | `sync` | regenerate hooks, settings, workflow, AGENTS.md block, dependency-cruiser config |
 | `check [--verbose] [--audit]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
-| `ratchet --update [--full]` | freeze current violations in `.treewarden/baseline.json`; shrink-only once a baseline exists, `--full` to also freeze new ones |
+| `ratchet --update [--full]` | freeze current violations in `.treewarden/baseline.json`; shrink-only once a baseline exists, `--full` to also freeze new ones and regenerate old baselines |
 | `audit [dir] [--strict]` | walk a directory tree for repos with policies and print a pass table |
 | `update-actions [--only owner/repo]` | resolve latest semver tag of each pinned action via `git ls-remote`, rewrite `treewarden.json` pins, then sync |
 | `doctor` | verify policy, guard scripts, fail-closed hook config and baseline |
+
+Baseline format (version 2): `{ "version": 2, "frozen": ["<rule>|<file>|<line>|<detail>"] }`. The line number is part of the key, so moving code un-freezes the violation; a baseline written by an older treewarden (version 1) is rejected — regenerate it once with `ratchet --update --full` (or `--update` to keep only still-existing frozen violations, which re-keys them to version 2). Baseline format versions other than 2 are rejected.
 
 Exit codes: `0` ok, `1` policy/drift failure, `2` usage or config error.
 
@@ -76,9 +78,9 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
 }
 ```
 
-Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character. `init` writes `$schema` pointing at the raw GitHub schema URL.
+Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character. `init` writes `$schema` pinned to the `v1` tag: `https://raw.githubusercontent.com/vmoranv/treewarden/v1/schema/treewarden.schema.json` — a prompt to accept upstream schema evolution inside major v1, not to edit it.
 
-`modules.aliases` maps import prefixes to repo-relative directories; module boundary scanning (`check` and the write-guard) resolves alias imports, not only relative ones, so cross-module imports through `@modules/...` are caught too.
+`modules.aliases` maps import prefixes to repo-relative directories; module boundary scanning (`check` and the write-guard) resolves alias imports, not only relative ones, so cross-module imports through `@modules/...` are caught too. When `modules.aliases` is omitted from `treewarden.json`, it is auto-derived at load time from `tsconfig.json` `compilerOptions.paths` entries of the form `"<prefix>/*": ["./<dir>/*"]` (other path shapes, and a missing/invalid `tsconfig.json`, are ignored); an explicit `modules.aliases` object replaces the derived map, including `{}` which disables derivation.
 
 `integrations.ci` is `true`/`false`, or an object `{ "enabled": true, "actionPins": { "owner/repo": { "ref": "v7", "sha": "<40-char commit SHA>" } } }` to pin the generated workflow's actions (`actions/checkout`, `actions/setup-node`, ...) by full commit SHA; the generated line is `uses: owner/repo@<sha> # <ref>`. A legacy plain `"<40-char commit SHA>"` value is still accepted and generates `uses: owner/repo@<sha>` without a `# ref` comment. Run `treewarden update-actions` (optionally `--only owner/repo`) to refresh every pin to its latest semver tag and re-sync.
 
@@ -93,14 +95,15 @@ Validation is strict: `version: 1`, unknown top-level or nested keys, wrong type
 | write-guard hook (Claude Code) | `.claude/hooks/treewarden-guard.mjs`, `.claude/settings.json` | PreToolUse (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`) with `onFailure: "block"` (needs Claude Code v2.1.295+) denies unlisted/denied paths, protected generated files, and forbidden cross-module imports (relative or via `modules.aliases`) in written content |
 | write-guard hook (Cursor) | `.cursor/hooks/treewarden-guard.mjs`, `.cursor/hooks.json` | `preToolUse` with `failClosed: true`, matcher `^(Write|Edit)$`, timeout 10s, returns `{ permission: "deny", user_message, agent_message }` |
 | CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet; action pins (ref + SHA) in `integrations.ci.actionPins`, refreshed with `treewarden update-actions` |
-| AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, and how to verify |
+| AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, how to verify, and lists only the generated files applicable to the configured `agents` and `integrations` (`.claude/**` for `claude`, `.cursor/**` for `cursor`, `.github/workflows/treewarden.yml` for `ci`, `.dependency-cruiser.cjs` for `dependencyCruiser`, plus the `AGENTS.md` block itself) |
 | dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module imports (relative and via `modules.aliases`) at dependency-graph level |
 
-The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), canonicalizes with `realpathSync.native` (blocking `..`/symlink escapes out of the repo), reads `content`, `new_string`, `new_source` and `edits[].new_string`, ignores non-file tools (`Bash`, Shell, etc.) and fails closed with exit code 2 on malformed stdin. It checks protection before ignore and applies layout exceptions without disabling module isolation.
+The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), canonicalizes with `realpathSync.native` (blocking `..`/symlink escapes out of the repo), reads `content`, `new_string`, `new_source` and `edits[].new_string`, ignores non-file tools (`Bash`, Shell, etc.) and fails closed with exit code 2 on malformed stdin. It checks protection before ignore and applies layout exceptions without disabling module isolation. A matched path is skipped when `layout.ignore` matches it or when the repo root's `.gitignore` ignores it; the guard reads `.gitignore` from the repo root at runtime, so editing it takes effect on the next tool call with no re-`sync`. `.gitignore` rules are evaluated in order with last match winning, `!` negation is supported (a later `!pattern` re-includes a path), leading `/` anchors to the root, trailing `/` matches a directory's contents, patterns without `/` match at any depth, and `**` works as above; a literal path entry also matches everything under it. Nested `.gitignore` files are not supported, and a missing root `.gitignore` means no gitignore exclusion.
 
 Hook limitations, stated plainly:
 
 - Hooks only see `Write`/`Edit` tool calls. An agent using `Bash` with `echo >` can bypass them — the CI `check` is the backstop.
+- `.gitignore` support covers the repo-root file only (no nested `.gitignore` files); negation and ordering follow the pattern semantics described above rather than full `git check-ignore` parsing.
 - Claude Code managed settings (`allowManagedHooksOnly`) and Cursor Team/Enterprise cloud-distributed hooks can prevent local hook tampering; distribution of org settings is out of scope of this package.
 - Only Claude Code and Cursor hook formats are generated today. Other agents get enforcement via `check` in CI.
 - `onFailure: "block"` requires Claude Code v2.1.295+; older versions treat a missing/crashed hook as non-blocking. Cursor project hooks require workspace trust. `afterFileEdit`/`postToolUse` are audit-only and cannot block. Module-isolation import scanning is JS/TS only; `doctor` warns on other languages.

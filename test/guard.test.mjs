@@ -224,15 +224,25 @@ test('guard denies cross-module imports through modules.aliases', () => {
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
 });
 
-test('guard honors .gitignore snapshot embedded at sync time', () => {
+test('guard reads .gitignore from repo root at runtime (no sync needed) with negation', () => {
   const root = setupRepo('claude');
+  // absent .gitignore: layout applies
+  const absent = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, 'stray.js'), content: '' } });
+  assert.equal(JSON.parse(absent.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  // written AFTER sync: picked up without re-sync
   writeFileSync(join(root, '.gitignore'), 'node_modules/\n# comment\nlogs/\n*.tmp\nsecret.txt\n!keep.tmp\n');
-  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
   for (const rel of ['logs/x.txt', 'src/a.tmp', 'secret.txt']) {
     const r = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, rel), content: '' } });
     assert.equal(r.code, 0, r.stderr);
     assert.equal(r.stdout, '', `${rel} should be ignored by .gitignore`);
   }
+  // root a.tmp ignored by *.tmp -> allowed; root keep.tmp re-included by !keep.tmp -> denied by layout
+  const tmp = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, 'a.tmp'), content: '' } });
+  assert.equal(tmp.code, 0, tmp.stderr);
+  assert.equal(tmp.stdout, '', 'root a.tmp should be ignored');
+  const kept = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, 'keep.tmp'), content: '' } });
+  assert.equal(kept.code, 0, kept.stderr);
+  assert.equal(JSON.parse(kept.stdout).hookSpecificOutput.permissionDecision, 'deny');
   // policy.layout.ignore still works
   const p = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
   p.layout.ignore = [...(p.layout.ignore || []), 'generated/**'];
