@@ -25,10 +25,10 @@ One policy file (`treewarden.json`) generates every enforcement surface: PreTool
 | --- | --- |
 | `treewarden init [--preset P] [--language auto] [--agent claude,cursor] [--force]` | write `treewarden.json` from preset and sync |
 | `treewarden sync` | regenerate hooks, workflow, AGENTS.md block, dependency-cruiser config |
-| `treewarden check [--verbose]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
-| `treewarden ratchet --update` | freeze current violations in `.treewarden/baseline.json` |
+| `treewarden check [--verbose] [--audit]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
+| `treewarden ratchet --update [--full]` | freeze current violations; shrink-only when a baseline exists (`--full` includes new ones) |
 | `treewarden audit [dir] [--strict]` | scan a directory tree for repos with policies and report pass table |
-| `treewarden doctor` | verify policy file, hooks, baseline exist |
+| `treewarden doctor` | verify policy file, guard scripts, fail-closed hook config and baseline |
 
 ## Rules
 

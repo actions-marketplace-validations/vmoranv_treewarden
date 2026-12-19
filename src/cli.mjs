@@ -1,13 +1,15 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { detectAgents, detectLanguage, defaultPreset } from './core/detect.mjs';
-import { applyExceptions, boundaryViolations, layoutViolations, listFiles } from './core/scan.mjs';
+import { applyExceptions, boundaryViolations, boundaryWarnings, layoutViolations, listFiles } from './core/scan.mjs';
 import { normalizePolicy, loadPolicy, presetNames } from './core/policy.mjs';
-import { driftEntries, sync } from './core/generate.mjs';
-import { loadBaseline, saveBaseline, splitByBaseline } from './core/ratchet.mjs';
+import { driftEntries, hookConfigIssues, sync } from './core/generate.mjs';
+import { loadBaseline, saveBaseline, splitByBaseline, violationKey } from './core/ratchet.mjs';
 import { writeIfChanged } from './core/util.mjs';
 
-const BOOLEAN_FLAGS = new Set(['force', 'verbose', 'strict', 'update', 'help']);
+const BOOLEAN_FLAGS = new Set(['force', 'verbose', 'strict', 'update', 'help', 'audit', 'full']);
+const SCHEMA_URL = 'https://raw.githubusercontent.com/vmoranv/treewarden/master/schema/treewarden.schema.json';
+const pos = (v) => `${v.file}${v.line ? ':' + v.line : ''}`;
 
 function parseArgs(argv) {
   const positional = [];
@@ -57,11 +59,11 @@ function printEvaluation(result, opts = {}) {
   }
   if (result.fresh.length) {
     out.push(`Violations (new): ${result.fresh.length}`);
-    for (const v of result.fresh) out.push(`  [${v.rule}] ${v.file} — ${v.detail}`);
+    for (const v of result.fresh) out.push(`  [${v.rule}] ${pos(v)} — ${v.detail}`);
   }
   if (result.known.length && opts.verbose) {
     out.push(`Frozen (ratchet baseline): ${result.known.length}`);
-    for (const v of result.known) out.push(`  [${v.rule}] ${v.file} — ${v.detail}`);
+    for (const v of result.known) out.push(`  [${v.rule}] ${pos(v)} — ${v.detail}`);
   }
   if (result.excepted.length) {
     out.push(`Audited exceptions: ${result.excepted.length}`);
@@ -86,15 +88,15 @@ function init(root, flags, log) {
     throw new Error(`treewarden.json already exists in ${root}; pass --force to overwrite`);
   }
   const language = flags.language && flags.language !== 'auto' ? String(flags.language) : detectLanguage(root);
-  const preset = flags.preset || defaultPreset(language);
+  const preset = flags.preset || defaultPreset(language, root);
   if (!presetNames().includes(preset)) {
     throw new Error(`unknown preset "${preset}" (supported: ${presetNames().join(', ')})`);
   }
   const agents = flags.agent ? String(flags.agent).split(',').map((s) => s.trim()) : detectAgents(root);
   // Build the file from the normalized preset; language/agents are resolved now so the file is explicit.
-  const policy = normalizePolicy({ preset, language: 'auto', agents }, { language, agents });
+  const policy = normalizePolicy({ version: 1, preset, language: 'auto', agents }, { language, agents });
   const doc = {
-    $schema: './schema/treewarden.schema.json',
+    $schema: SCHEMA_URL,
     version: policy.version,
     preset: policy.preset,
     language: policy.language,
@@ -110,6 +112,7 @@ function init(root, flags, log) {
   const changed = sync(root, policy);
   log(`wrote treewarden.json (preset: ${preset}, language: ${language}, agents: ${agents.join(',')})`);
   log(`synced: ${changed.length ? changed.join(', ') : '(no changes)'}`);
+  for (const warning of boundaryWarnings(policy)) log(`warn: ${warning}`);
   return 0;
 }
 
@@ -191,24 +194,43 @@ export function run(argv, opts = {}) {
         }
         const policy = loadPolicy(root);
         const res = evaluate(root, policy);
-        const count = saveBaseline(root, policy, res.all);
-        log(`ratchet: froze ${count} violation(s) in ${policy.ratchet.baseline}`);
+        const baselinePath = resolve(root, policy.ratchet.baseline);
+        const hasBaseline = existsSync(baselinePath);
+        let toFreeze = res.all;
+        if (hasBaseline && flags.full !== true) {
+          const previous = loadBaseline(root, policy);
+          // shrink-only by default: a new violation must not be laundered into an existing baseline.
+          toFreeze = res.all.filter((v) => previous.has(violationKey(v)));
+        }
+        const count = saveBaseline(root, policy, toFreeze);
+        log(
+          `ratchet: froze ${count} violation(s) in ${policy.ratchet.baseline}` +
+            (hasBaseline && flags.full !== true ? ` (shrink-only: ${res.all.length - toFreeze.length} new violation(s) not frozen; use --full to include)` : '')
+        );
         return 0;
       }
       case 'audit':
         return audit(positional[1] || flags.root, flags, log);
       case 'doctor': {
         const policy = loadPolicy(root);
+        const guardFiles = policy.agents.map((a) =>
+          a === 'claude' ? '.claude/hooks/treewarden-guard.mjs' : '.cursor/hooks/treewarden-guard.mjs'
+        );
         const checks = [
           ['treewarden.json', existsSync(join(root, 'treewarden.json'))],
           ...policy.agents.map((a) => [
             a === 'claude' ? '.claude/settings.json' : '.cursor/hooks.json',
             existsSync(join(root, a === 'claude' ? '.claude/settings.json' : '.cursor/hooks.json')),
           ]),
+          ...guardFiles.map((f) => [f, existsSync(join(root, f))]),
+          ...(policy.integrations.ci ? [['.github/workflows/treewarden.yml', existsSync(join(root, '.github/workflows/treewarden.yml'))]] : []),
           [policy.ratchet.baseline, !policy.ratchet.enabled || existsSync(resolve(root, policy.ratchet.baseline))],
         ];
         for (const [label, ok] of checks) log(`${ok ? 'ok  ' : 'MISS'} ${label}`);
-        return checks.every(([, ok]) => ok) ? 0 : 1;
+        const hookIssues = hookConfigIssues(root, policy);
+        for (const issue of hookIssues) log(`MISS ${issue}`);
+        for (const warning of boundaryWarnings(policy)) log(`warn ${warning}`);
+        return checks.every(([, ok]) => ok) && !hookIssues.length ? 0 : 1;
       }
       case 'help':
       case '--help':
@@ -223,10 +245,10 @@ export function run(argv, opts = {}) {
             '  init [--preset <name>] [--language <lang>] [--agent claude,cursor] [--force]',
             `      create treewarden.json and sync generated files (presets: ${presetNames().join(', ')})`,
             '  sync                 regenerate guard hooks, GitHub workflow, AGENTS.md block',
-            '  check [--verbose]    drift + layout + module boundaries + ratchet; exit 1 on failure',
-            '  ratchet --update     freeze current violations in the baseline (legacy adoption)',
+            '  check [--verbose] [--audit]  drift + layout + module boundaries + ratchet; exit 1 on failure',
+            '  ratchet --update [--full]  freeze current violations (shrink-only when a baseline exists)',
             '  audit [dir] [--strict]  scan a directory tree for repo policies and report a pass table',
-            '  doctor               verify policy file, hooks and baseline exist',
+            '  doctor               verify policy file, guard scripts, hooks fail-closed config and baseline',
             '',
             'Docs: https://github.com/vmoranv/treewarden',
           ].join('\n')

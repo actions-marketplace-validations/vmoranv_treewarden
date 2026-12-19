@@ -23,7 +23,20 @@ export function listFiles(root) {
       .sort();
   } catch {
     const out = [];
-    const skip = new Set(['.git', 'node_modules']);
+    const skip = new Set([
+      '.git',
+      'node_modules',
+      'dist',
+      'build',
+      'coverage',
+      'vendor',
+      '.venv',
+      '__pycache__',
+      '.next',
+      '.turbo',
+      '.cache',
+      '.nx',
+    ]);
     (function walk(dir) {
       for (const ent of readdirSync(dir, { withFileTypes: true })) {
         if (ent.isDirectory()) {
@@ -65,7 +78,7 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
   for (const file of files) {
     if (!file.startsWith(prefix)) continue;
     if (matchesAny(file, ignore)) continue;
-    if (!/\.(?:[cm]?js|jsx|tsx?)$/i.test(file)) continue;
+    if (!/\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i.test(file)) continue;
     const tail = file.slice(prefix.length);
     const slash = tail.indexOf('/');
     if (slash <= 0) continue; // file directly under modules root belongs to no module
@@ -85,15 +98,28 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
       if (!target.startsWith(prefix)) continue;
       const targetTail = target.slice(prefix.length).split('/')[0];
       if (targetTail && targetTail !== moduleName) {
+        const line = src.slice(0, m.index).split('\n').length;
         violations.push({
           rule: 'modules/cross-module',
           file,
+          line,
           detail: `module "${moduleName}" imports module "${targetTail}" via "${spec}"`,
         });
       }
     }
   }
   return violations;
+}
+
+// Explains when module isolation is configured but cannot be enforced for the detected language.
+export function boundaryWarnings(policy) {
+  if (!policy.modules.isolated) return [];
+  if (!['ts', 'js'].includes(policy.language)) {
+    return [
+      `modules.isolated is enabled but cross-module import scanning supports JavaScript/TypeScript only (language: ${policy.language})`,
+    ];
+  }
+  return [];
 }
 
 export function applyExceptions(violations, policy) {

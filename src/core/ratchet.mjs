@@ -14,7 +14,15 @@ export function loadBaseline(root, policy) {
   } catch (err) {
     throw new Error(`invalid baseline ${policy.ratchet.baseline}: ${err.message}`);
   }
-  return new Set(Array.isArray(data.frozen) ? data.frozen : []);
+  if (
+    !data ||
+    data.version !== 1 ||
+    !Array.isArray(data.frozen) ||
+    data.frozen.some((k) => typeof k !== 'string')
+  ) {
+    throw new Error(`invalid baseline ${policy.ratchet.baseline}: expected {"version":1,"frozen":[strings]}`);
+  }
+  return new Set(data.frozen);
 }
 
 export function saveBaseline(root, policy, violations) {

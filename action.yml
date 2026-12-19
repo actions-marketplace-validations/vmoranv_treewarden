@@ -1,4 +1,5 @@
-name: treewarden
+name: Treewarden Policy Guard
+author: vmoranv
 description: Check repository structure policy (layout, generated drift, module boundaries)
 inputs:
   args:
@@ -6,7 +7,7 @@ inputs:
     required: false
     default: check
 runs:
-  using: node20
+  using: node24
   main: action.mjs
 branding:
   icon: shield

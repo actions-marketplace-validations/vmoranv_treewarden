@@ -20,7 +20,8 @@ export function detectLanguage(root) {
   return 'generic';
 }
 
-export function defaultPreset(language) {
+export function defaultPreset(language, root) {
+  if (root && existsSync(join(root, 'nx.json'))) return 'nx-monorepo';
   switch (language) {
     case 'ts':
     case 'js':

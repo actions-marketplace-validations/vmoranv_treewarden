@@ -27,6 +27,16 @@ const COMMON_IGNORE = [
   'build/**',
   'coverage/**',
   'vendor/**',
+  '.venv/**',
+  '__pycache__/**',
+  '.pytest_cache/**',
+  '.mypy_cache/**',
+  '.ruff_cache/**',
+  '*.egg-info/**',
+  '.next/**',
+  '.turbo/**',
+  '.cache/**',
+  '.angular/**',
 ];
 
 const TS_ROOT = [
@@ -208,12 +218,49 @@ const RAW_KEYS = [
 ];
 
 const SUPPORTED_AGENTS = ['claude', 'cursor'];
+const LANGUAGE_VALUES = ['auto', 'ts', 'js', 'python', 'go', 'generic'];
 
 function assertStringArray(value, label) {
   if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || !v.trim())) {
     throw new Error(`treewarden.json: ${label} must be an array of non-empty strings`);
   }
   return value.map((v) => v.trim());
+}
+
+function assertObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`treewarden.json: ${label} must be an object`);
+  }
+}
+
+function rejectUnknownKeys(obj, allowed, label) {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.includes(key)) {
+      throw new Error(`treewarden.json: unknown key "${label}.${key}" (allowed: ${allowed.join(', ')})`);
+    }
+  }
+}
+
+function normalizeRelativePath(value, label) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`treewarden.json: ${label} must be a non-empty string`);
+  }
+  const p = value.trim().replace(/\\/g, '/');
+  if (p.startsWith('/') || /^[A-Za-z]:\//.test(p)) {
+    throw new Error(`treewarden.json: ${label} must be relative to the repo root`);
+  }
+  const parts = [];
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (!parts.length) throw new Error(`treewarden.json: ${label} must stay inside the repo root`);
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  if (!parts.length) throw new Error(`treewarden.json: ${label} must be a non-empty relative path`);
+  return parts.join('/');
 }
 
 export function normalizePolicy(raw, ctx = {}) {
@@ -225,7 +272,15 @@ export function normalizePolicy(raw, ctx = {}) {
       throw new Error(`treewarden.json: unknown key "${key}" (allowed: ${RAW_KEYS.join(', ')})`);
     }
   }
-
+  if (raw.version !== 1) {
+    throw new Error('treewarden.json: version must be 1');
+  }
+  if (raw.$schema !== undefined && typeof raw.$schema !== 'string') {
+    throw new Error('treewarden.json: $schema must be a string');
+  }
+  if (raw.preset !== undefined && typeof raw.preset !== 'string') {
+    throw new Error('treewarden.json: preset must be a string');
+  }
   const presetName = raw.preset || 'generic';
   const preset = PRESETS[presetName];
   if (!preset) {
@@ -233,12 +288,20 @@ export function normalizePolicy(raw, ctx = {}) {
       `treewarden.json: unknown preset "${presetName}" (supported: ${Object.keys(PRESETS).join(', ')})`
     );
   }
-
-  const language = raw.language && raw.language !== 'auto' ? String(raw.language) : ctx.language || preset.language;
+  if (raw.language !== undefined && !LANGUAGE_VALUES.includes(raw.language)) {
+    throw new Error(`treewarden.json: language must be one of ${LANGUAGE_VALUES.join(', ')}`);
+  }
+  const language = raw.language && raw.language !== 'auto' ? raw.language : ctx.language || preset.language;
+  if (!LANGUAGE_VALUES.includes(language) || language === 'auto') {
+    throw new Error(
+      `treewarden.json: resolved language must be one of ${LANGUAGE_VALUES.filter((l) => l !== 'auto').join(', ')}`
+    );
+  }
 
   let agents;
-  if (raw.agents && raw.agents !== 'auto') {
+  if (raw.agents !== undefined && raw.agents !== 'auto') {
     agents = assertStringArray(raw.agents, 'agents');
+    if (!agents.length) throw new Error('treewarden.json: agents must not be empty');
     for (const a of agents) {
       if (!SUPPORTED_AGENTS.includes(a)) {
         throw new Error(
@@ -246,12 +309,16 @@ export function normalizePolicy(raw, ctx = {}) {
         );
       }
     }
+    if (new Set(agents).size !== agents.length) {
+      throw new Error('treewarden.json: agents must not contain duplicates');
+    }
   } else {
     agents = ctx.agents ? [...ctx.agents] : ['claude'];
   }
 
-  if (raw.layout !== undefined && (typeof raw.layout !== 'object' || raw.layout === null || Array.isArray(raw.layout))) {
-    throw new Error('treewarden.json: layout must be an object');
+  if (raw.layout !== undefined) {
+    assertObject(raw.layout, 'layout');
+    rejectUnknownKeys(raw.layout, ['allow', 'deny', 'ignore'], 'layout');
   }
   const layout = {
     allow: assertStringArray(raw.layout?.allow ?? preset.layout.allow, 'layout.allow'),
@@ -259,16 +326,21 @@ export function normalizePolicy(raw, ctx = {}) {
     ignore: assertStringArray(raw.layout?.ignore ?? preset.layout.ignore, 'layout.ignore'),
   };
 
-  if (raw.modules !== undefined && (typeof raw.modules !== 'object' || raw.modules === null)) {
-    throw new Error('treewarden.json: modules must be an object');
+  if (raw.modules !== undefined) {
+    assertObject(raw.modules, 'modules');
+    rejectUnknownKeys(raw.modules, ['root', 'isolated'], 'modules');
+    if (raw.modules.isolated !== undefined && typeof raw.modules.isolated !== 'boolean') {
+      throw new Error('treewarden.json: modules.isolated must be a boolean');
+    }
   }
   const modules = { ...preset.modules, ...(raw.modules || {}) };
-  if (typeof modules.root !== 'string' || !modules.root.trim()) {
-    throw new Error('treewarden.json: modules.root must be a non-empty string');
-  }
-  modules.root = modules.root.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  modules.root = normalizeRelativePath(modules.root, 'modules.root');
   modules.isolated = modules.isolated !== false;
 
+  if (raw.guard !== undefined) {
+    assertObject(raw.guard, 'guard');
+    rejectUnknownKeys(raw.guard, ['protected'], 'guard');
+  }
   const protectedPaths =
     raw.guard?.protected !== undefined
       ? assertStringArray(raw.guard.protected, 'guard.protected')
@@ -282,7 +354,8 @@ export function normalizePolicy(raw, ctx = {}) {
     if (!e || typeof e !== 'object' || Array.isArray(e)) {
       throw new Error(`treewarden.json: exceptions[${i}] must be an object`);
     }
-    const rule = e.rule || 'all';
+    rejectUnknownKeys(e, ['path', 'rule', 'reason', 'owner'], `exceptions[${i}]`);
+    const rule = e.rule ?? 'all';
     if (!['layout', 'modules', 'all'].includes(rule)) {
       throw new Error(`treewarden.json: exceptions[${i}].rule must be layout, modules, or all`);
     }
@@ -296,20 +369,38 @@ export function normalizePolicy(raw, ctx = {}) {
     return { path: e.path.trim(), rule, reason: e.reason.trim(), owner: e.owner.trim() };
   });
 
+  if (raw.ratchet !== undefined) {
+    assertObject(raw.ratchet, 'ratchet');
+    rejectUnknownKeys(raw.ratchet, ['enabled', 'baseline'], 'ratchet');
+    if (raw.ratchet.enabled !== undefined && typeof raw.ratchet.enabled !== 'boolean') {
+      throw new Error('treewarden.json: ratchet.enabled must be a boolean');
+    }
+  }
   const ratchet = {
     enabled: raw.ratchet?.enabled !== false,
     baseline: raw.ratchet?.baseline ?? '.treewarden/baseline.json',
   };
-  if (typeof ratchet.baseline !== 'string' || !ratchet.baseline.trim()) {
-    throw new Error('treewarden.json: ratchet.baseline must be a non-empty string');
-  }
+  ratchet.baseline = normalizeRelativePath(ratchet.baseline, 'ratchet.baseline');
 
+  if (raw.integrations !== undefined) {
+    assertObject(raw.integrations, 'integrations');
+    rejectUnknownKeys(raw.integrations, ['agentsMd', 'ci', 'dependencyCruiser'], 'integrations');
+    for (const key of ['agentsMd', 'ci', 'dependencyCruiser']) {
+      if (raw.integrations[key] !== undefined && typeof raw.integrations[key] !== 'boolean') {
+        throw new Error(`treewarden.json: integrations.${key} must be a boolean`);
+      }
+    }
+  }
   const integ = raw.integrations || {};
   const integrations = {
     agentsMd: integ.agentsMd !== false,
     ci: integ.ci !== false,
     dependencyCruiser: integ.dependencyCruiser === true,
   };
+
+  if (raw.description !== undefined && typeof raw.description !== 'string') {
+    throw new Error('treewarden.json: description must be a string');
+  }
 
   return {
     version: 1,

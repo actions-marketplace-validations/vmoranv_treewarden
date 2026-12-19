@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -77,6 +77,50 @@ test('claude guard anchors relative to repo when cwd is a subdirectory', () => {
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
 });
 
+test('claude guard denies cross-module relative imports in MultiEdit and NotebookEdit payloads', () => {
+  const root = setupRepo('claude');
+  const multi = runGuard(root, 'claude', {
+    tool_name: 'MultiEdit',
+    tool_input: {
+      file_path: join(root, 'src/modules/auth/a.js'),
+      edits: [{ old_string: '', new_string: "import { x } from '../billing/b.js';\n" }],
+    },
+  });
+  assert.equal(multi.code, 0);
+  assert.equal(JSON.parse(multi.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  const nb = runGuard(root, 'claude', {
+    tool_name: 'NotebookEdit',
+    tool_input: {
+      notebook_path: join(root, 'src/modules/auth/a.ipynb'),
+      new_source: "import { x } from '../billing/b.js';\n",
+    },
+  });
+  assert.equal(nb.code, 0);
+  assert.equal(JSON.parse(nb.stdout).hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('layout exception does not bypass module isolation; rule all does', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.exceptions = [{ path: 'src/modules/auth/**', rule: 'layout', reason: 'r', owner: 'o' }];
+  writeFileSync(file, JSON.stringify(p));
+  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
+  const blocked = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/modules/auth/a.js'), content: "import { x } from '../billing/b.js';\n" },
+  });
+  assert.equal(JSON.parse(blocked.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  p.exceptions = [{ path: 'src/modules/auth/**', rule: 'all', reason: 'r', owner: 'o' }];
+  writeFileSync(file, JSON.stringify(p));
+  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
+  const allowed = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/modules/auth/a.js'), content: "import { x } from '../billing/b.js';\n" },
+  });
+  assert.equal(allowed.stdout, '');
+});
+
 test('claude guard denies cross-module relative import in written content', () => {
   const root = setupRepo('claude');
   const r = runGuard(root, 'claude', {
@@ -110,6 +154,9 @@ test('cursor guard outputs permission allow/deny per Cursor hook schema', () => 
   assert.equal(r.code, 0, r.stderr);
   out = JSON.parse(r.stdout);
   assert.equal(out.permission, 'allow');
+  const hooks = JSON.parse(readFileSync(join(root, '.cursor/hooks.json'), 'utf8'));
+  assert.equal(hooks.hooks.preToolUse[0].matcher, '^(Write|Edit)$');
+  assert.equal(hooks.hooks.preToolUse[0].failClosed, true);
 });
 
 test('guard fails closed on malformed stdin JSON (exit 2)', () => {

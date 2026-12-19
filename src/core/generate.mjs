@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJsonFile, writeIfChanged } from './util.mjs';
+import { canonicalJson, readJsonFile, writeIfChanged } from './util.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_PATH = resolve(HERE, '../../hooks/guard-runtime.mjs');
@@ -9,7 +9,11 @@ const TEMPLATE_PATH = resolve(HERE, '../../hooks/guard-runtime.mjs');
 const GENERATED_HEADER = '<!-- treewarden:begin (generated from treewarden.json — do not edit) -->';
 const GENERATED_FOOTER = '<!-- treewarden:end -->';
 const CLAUDE_HOOK_CMD = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/treewarden-guard.mjs" --agent=claude';
-const CURSOR_HOOK_MATCHER = 'Write';
+const CLAUDE_HOOK_MATCHER = 'Write|Edit|MultiEdit|NotebookEdit';
+const CLAUDE_HOOK_HANDLER = { type: 'command', command: CLAUDE_HOOK_CMD, onFailure: 'block' };
+const CURSOR_HOOK_COMMAND = 'node .cursor/hooks/treewarden-guard.mjs --agent=cursor';
+const CURSOR_HOOK_MATCHER = '^(Write|Edit)$';
+const CURSOR_HOOK_TIMEOUT = 10;
 
 export function guardSource(policy) {
   const template = readFileSync(TEMPLATE_PATH, 'utf8');
@@ -20,7 +24,11 @@ export function guardSource(policy) {
     exceptions: policy.exceptions,
     ratchet: policy.ratchet,
   });
-  return template.replace('/*__TREEWARDEN_POLICY__*/ null', embedded);
+  const placeholder = '/*__TREEWARDEN_POLICY__*/ null';
+  const at = template.indexOf(placeholder);
+  if (at === -1) throw new Error('guard template is missing the policy placeholder');
+  // slice, not String.replace: replacement strings interpret $-patterns (e.g. "$&" in a policy reason).
+  return template.slice(0, at) + embedded + template.slice(at + placeholder.length);
 }
 
 export function agentsMdBlock(policy) {
@@ -45,21 +53,40 @@ export function agentsMdBlock(policy) {
   return lines.join('\n');
 }
 
+function isOurClaudeHandler(h) {
+  return Boolean(h && typeof h.command === 'string' && h.command.includes('.claude/hooks/treewarden-guard.mjs'));
+}
+
+function isOurCursorHook(h) {
+  return Boolean(h && typeof h.command === 'string' && h.command.includes('.cursor/hooks/treewarden-guard.mjs'));
+}
+
 function upsertClaudeHook(existing) {
   const settings = structuredClone(existing || {});
   if (!settings.hooks) settings.hooks = {};
   if (!Array.isArray(settings.hooks.PreToolUse)) settings.hooks.PreToolUse = [];
-  const matcher = 'Write|Edit|MultiEdit|NotebookEdit';
-  let group = settings.hooks.PreToolUse.find(
-    (g) => g && g.matcher === matcher && Array.isArray(g.hooks) && g.hooks.some((h) => h && h.command === CLAUDE_HOOK_CMD)
-  );
-  if (!group) {
-    settings.hooks.PreToolUse.push({
-      matcher,
-      hooks: [{ type: 'command', command: CLAUDE_HOOK_CMD }],
-    });
+  let ours = null;
+  for (const group of settings.hooks.PreToolUse) {
+    if (!group || !Array.isArray(group.hooks)) continue;
+    for (let i = group.hooks.length - 1; i >= 0; i--) {
+      if (!isOurClaudeHandler(group.hooks[i])) continue;
+      if (!ours) {
+        ours = group.hooks[i];
+        ours.type = 'command';
+        ours.command = CLAUDE_HOOK_CMD;
+        ours.onFailure = 'block';
+      } else {
+        group.hooks.splice(i, 1);
+      }
+    }
   }
-  const ownHook = group && group.hooks ? group.hooks.find((h) => h && h.command === CLAUDE_HOOK_CMD) : null;
+  if (!ours) {
+    const group = settings.hooks.PreToolUse.find(
+      (g) => g && g.matcher === CLAUDE_HOOK_MATCHER && Array.isArray(g.hooks)
+    );
+    if (group) group.hooks.push({ ...CLAUDE_HOOK_HANDLER });
+    else settings.hooks.PreToolUse.push({ matcher: CLAUDE_HOOK_MATCHER, hooks: [{ ...CLAUDE_HOOK_HANDLER }] });
+  }
   return JSON.stringify(settings, null, 2) + '\n';
 }
 
@@ -68,10 +95,19 @@ function upsertCursorHook(existing) {
   cfg.version = cfg.version || 1;
   if (!cfg.hooks) cfg.hooks = {};
   if (!Array.isArray(cfg.hooks.preToolUse)) cfg.hooks.preToolUse = [];
-  const command = 'node .cursor/hooks/treewarden-guard.mjs --agent=cursor';
-  const has = cfg.hooks.preToolUse.some((h) => h && h.command === command);
-  if (!has) {
-    cfg.hooks.preToolUse.push({ command, matcher: CURSOR_HOOK_MATCHER, failClosed: true });
+  const entry = cfg.hooks.preToolUse.find(isOurCursorHook);
+  if (entry) {
+    entry.command = CURSOR_HOOK_COMMAND;
+    entry.matcher = CURSOR_HOOK_MATCHER;
+    entry.failClosed = true;
+    if (entry.timeout === undefined) entry.timeout = CURSOR_HOOK_TIMEOUT;
+  } else {
+    cfg.hooks.preToolUse.push({
+      command: CURSOR_HOOK_COMMAND,
+      matcher: CURSOR_HOOK_MATCHER,
+      failClosed: true,
+      timeout: CURSOR_HOOK_TIMEOUT,
+    });
   }
   return JSON.stringify(cfg, null, 2) + '\n';
 }
@@ -79,18 +115,21 @@ function upsertCursorHook(existing) {
 function dependencyCruiserConfig(policy) {
   const root = policy.modules.root;
   const esc = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return `// Generated by treewarden from treewarden.json — do not edit by hand.
-// Run with: npx depcruise src
-module.exports = {
-  forbidden: [
+  const forbidden = policy.modules.isolated
+    ? `[
     {
       name: 'treewarden-no-cross-module',
       comment: 'Modules under ${root}/ must not import each other',
       severity: 'error',
-      from: { path: '^src/${esc}/([^/]+)/' },
-      to: { path: '^src/${esc}/(?!$1)[^/]+/' },
+      from: { path: '^${esc}/([^/]+)/' },
+      to: { path: '^${esc}/([^/]+)/', pathNot: '^${esc}/$1/' },
     },
-  ],
+  ]`
+    : '[]';
+  return `// Generated by treewarden from treewarden.json — do not edit by hand.
+// Run with: npx depcruise <source-dir> (e.g. src)
+module.exports = {
+  forbidden: ${forbidden},
   options: {
     doNotFollow: { path: 'node_modules' },
     tsPreCompilationDeps: true,
@@ -124,24 +163,43 @@ jobs:
 `;
 }
 
+function mergeAgentsMd(existing, block) {
+  const text = existing.replace(/\r\n/g, '\n');
+  const start = text.indexOf(GENERATED_HEADER);
+  const end = text.indexOf(GENERATED_FOOTER, start >= 0 ? start + GENERATED_HEADER.length : 0);
+  if (start >= 0 && end > start) {
+    const before = text.slice(0, start).replace(/\n+$/, '');
+    const after = text.slice(end + GENERATED_FOOTER.length).replace(/^\n+/, '').replace(/\n+$/, '');
+    return [before, block, after].filter(Boolean).join('\n\n') + '\n';
+  }
+  if (start >= 0) {
+    // Generated header without a footer: keep surrounding notes, replace the broken block.
+    const before = text.slice(0, start).replace(/\n+$/, '');
+    const after = text
+      .slice(start + GENERATED_HEADER.length)
+      .replace(GENERATED_FOOTER, '')
+      .replace(/^\n+/, '')
+      .replace(/\n+$/, '');
+    return [before, block, after].filter(Boolean).join('\n\n') + '\n';
+  }
+  if (end >= 0) {
+    const cleaned = text.replace(GENERATED_FOOTER, '').replace(/\n{3,}/g, '\n\n').trim();
+    return block + (cleaned ? '\n\n' + cleaned : '') + '\n';
+  }
+  if (!text.trim()) return block + '\n';
+  return block + '\n\n' + text.replace(/\n+$/, '') + '\n';
+}
+
 // Computes the desired content for every generated file, plus whether it must be merged into existing JSON.
 export function expectedOutputs(root, policy) {
   const outputs = [];
   const push = (file, apply) => outputs.push({ file, apply });
 
   if (policy.integrations.agentsMd) {
-    push('AGENTS.md', (root) => {
+    push('AGENTS.md', () => {
       const abs = join(root, 'AGENTS.md');
-      const block = agentsMdBlock(policy);
       const existing = existsSync(abs) ? readFileSync(abs, 'utf8') : '';
-      const start = existing.indexOf(GENERATED_HEADER);
-      const end = existing.indexOf(GENERATED_FOOTER);
-      if (start >= 0 && end > start) {
-        const after = existing.slice(end + GENERATED_FOOTER.length).replace(/^\n+/, '');
-        return block + (after ? '\n\n' + after : '\n');
-      }
-      if (!existing.trim()) return block + '\n';
-      return block + '\n\n' + existing;
+      return mergeAgentsMd(existing, agentsMdBlock(policy));
     });
   }
 
@@ -187,11 +245,66 @@ export function driftEntries(root, policy) {
       drift.push({ file, reason: 'missing' });
       continue;
     }
-    const actual = readFileSync(abs, 'utf8');
-    const expected = apply(root);
+    let actual = readFileSync(abs, 'utf8');
+    let expected;
+    try {
+      expected = apply(root);
+    } catch (err) {
+      drift.push({ file, reason: `unreadable (${err.message})` });
+      continue;
+    }
+    if (file.endsWith('.json')) {
+      let same;
+      try {
+        same = canonicalJson(JSON.parse(actual)) === canonicalJson(JSON.parse(expected));
+      } catch {
+        same = false;
+      }
+      if (!same) drift.push({ file, reason: 'out-of-date' });
+      continue;
+    }
+    actual = actual.replace(/\r\n/g, '\n');
+    expected = expected.replace(/\r\n/g, '\n');
     if (actual !== expected) drift.push({ file, reason: 'out-of-date' });
   }
   return drift;
+}
+
+// Verifies the generated hook entries still carry the fail-closed safety fields.
+export function hookConfigIssues(root, policy) {
+  const issues = [];
+  for (const agent of policy.agents) {
+    if (agent === 'claude') {
+      let cfg;
+      try {
+        cfg = readJsonFile(join(root, '.claude/settings.json'), {});
+      } catch (err) {
+        issues.push(`.claude/settings.json: ${err.message}`);
+        continue;
+      }
+      const groups = cfg && cfg.hooks && cfg.hooks.PreToolUse;
+      const found =
+        Array.isArray(groups) &&
+        groups.some(
+          (g) => g && Array.isArray(g.hooks) && g.hooks.some((h) => isOurClaudeHandler(h) && h.onFailure === 'block')
+        );
+      if (!found) issues.push('.claude/settings.json: PreToolUse treewarden handler missing or lacks onFailure:"block"');
+    } else if (agent === 'cursor') {
+      let cfg;
+      try {
+        cfg = readJsonFile(join(root, '.cursor/hooks.json'), {});
+      } catch (err) {
+        issues.push(`.cursor/hooks.json: ${err.message}`);
+        continue;
+      }
+      const list = cfg && cfg.hooks && cfg.hooks.preToolUse;
+      const entry = Array.isArray(list) ? list.find(isOurCursorHook) : null;
+      if (!entry || entry.failClosed !== true) {
+        issues.push('.cursor/hooks.json: treewarden preToolUse entry missing or lacks failClosed:true');
+      }
+    }
+  }
+  return issues;
 }
 
 export function listDirectories(dir) {

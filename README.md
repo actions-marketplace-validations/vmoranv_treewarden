@@ -44,9 +44,9 @@ The plugin ships the `treewarden` skill (setup + maintenance workflow). Hook enf
 | `init [--preset P] [--language L] [--agent claude,cursor] [--force]` | create `treewarden.json` from a preset and sync |
 | `sync` | regenerate hooks, settings, workflow, AGENTS.md block, dependency-cruiser config |
 | `check [--verbose] [--audit]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
-| `ratchet --update` | freeze current violations in `.treewarden/baseline.json` |
+| `ratchet --update [--full]` | freeze current violations in `.treewarden/baseline.json`; shrink-only once a baseline exists, `--full` to also freeze new ones |
 | `audit [dir] [--strict]` | walk a directory tree for repos with policies and print a pass table |
-| `doctor` | verify policy, agent hook files and baseline exist |
+| `doctor` | verify policy, guard scripts, fail-closed hook config and baseline |
 
 Exit codes: `0` ok, `1` policy/drift failure, `2` usage or config error.
 
@@ -75,29 +75,30 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
 }
 ```
 
-Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character.
+Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character. `init` writes `$schema` pointing at the raw GitHub schema URL.
 
 Presets: `ts-lib`, `ts-service`, `py-service`, `go-service`, `nx-monorepo`, `generic`. Presets only seed `init`; after that the explicit file is used as written.
 
-Validation is strict: unknown keys, malformed arrays, and exceptions missing `reason` or `owner` are rejected with an error naming the offending field.
+Validation is strict: `version: 1`, unknown top-level or nested keys, wrong types, duplicate/empty `agents`, absolute or root-escaping `modules.root`/`ratchet.baseline`, and exceptions missing `reason` or `owner` are rejected with an error naming the offending field.
 
 ## Enforcement layers
 
 | layer | file(s) | what blocks |
 | --- | --- | --- |
-| write-guard hook (Claude Code) | `.claude/hooks/treewarden-guard.mjs`, `.claude/settings.json` | PreToolUse denies `Write`/`Edit` to unlisted/denied paths, protected generated files, and forbidden cross-module relative imports in written content |
-| write-guard hook (Cursor) | `.cursor/hooks/treewarden-guard.mjs`, `.cursor/hooks.json` | `preToolUse` with `failClosed: true`, matcher `Write`, returns `{ permission: "deny", user_message, agent_message }` |
+| write-guard hook (Claude Code) | `.claude/hooks/treewarden-guard.mjs`, `.claude/settings.json` | PreToolUse (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`) with `onFailure: "block"` (needs Claude Code v2.1.295+) denies unlisted/denied paths, protected generated files, and forbidden cross-module relative imports in written content |
+| write-guard hook (Cursor) | `.cursor/hooks/treewarden-guard.mjs`, `.cursor/hooks.json` | `preToolUse` with `failClosed: true`, matcher `^(Write|Edit)$`, timeout 10s, returns `{ permission: "deny", user_message, agent_message }` |
 | CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet |
 | AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, and how to verify |
 | dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module relative imports at dependency-graph level |
 
-The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), with cwd and anchor fallbacks. It ignores non-file tools (`Bash`, shell, etc.) and fails closed with exit code 2 on malformed stdin.
+The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), canonicalizes with `realpathSync.native` (blocking `..`/symlink escapes out of the repo), reads `content`, `new_string`, `new_source` and `edits[].new_string`, ignores non-file tools (`Bash`, Shell, etc.) and fails closed with exit code 2 on malformed stdin. It checks protection before ignore and applies layout exceptions without disabling module isolation.
 
 Hook limitations, stated plainly:
 
 - Hooks only see `Write`/`Edit` tool calls. An agent using `Bash` with `echo >` can bypass them — the CI `check` is the backstop.
 - Claude Code managed settings (`allowManagedHooksOnly`) and Cursor Team/Enterprise cloud-distributed hooks can prevent local hook tampering; distribution of org settings is out of scope of this package.
 - Only Claude Code and Cursor hook formats are generated today. Other agents get enforcement via `check` in CI.
+- `onFailure: "block"` requires Claude Code v2.1.295+; older versions treat a missing/crashed hook as non-blocking. Cursor project hooks require workspace trust. `afterFileEdit`/`postToolUse` are audit-only and cannot block. Module-isolation import scanning is JS/TS only; `doctor` warns on other languages.
 
 ## Repo layout
 

@@ -7,6 +7,7 @@ import { run } from '../src/cli.mjs';
 import { compileGlob } from '../src/core/util.mjs';
 import { normalizePolicy } from '../src/core/policy.mjs';
 import { boundaryViolations, layoutViolations } from '../src/core/scan.mjs';
+import { driftEntries, guardSource, expectedOutputs } from '../src/core/generate.mjs';
 
 function tmpRepo() {
   return mkdtempSync(join(tmpdir(), 'tw-test-'));
@@ -34,6 +35,14 @@ test('glob semantics: * is one segment, ** crosses directories', () => {
 
 test('policy validation rejects unknown keys and unaudited exceptions', () => {
   assert.throws(() => normalizePolicy({ version: 1, bogus: true }), /unknown key/);
+  assert.throws(() => normalizePolicy({ version: 2 }), /version must be 1/);
+  assert.throws(() => normalizePolicy({ version: 1, layout: { allow: ['a'], extra: 1 } }), /unknown key "layout\.extra"/);
+  assert.throws(() => normalizePolicy({ version: 1, modules: { root: '../outside' } }), /stay inside the repo root/);
+  assert.throws(() => normalizePolicy({ version: 1, modules: { root: '/abs' } }), /relative to the repo root/);
+  assert.throws(() => normalizePolicy({ version: 1, ratchet: { enabled: 'no' } }), /must be a boolean/);
+  assert.throws(() => normalizePolicy({ version: 1, agents: [] }), /must not be empty/);
+  assert.throws(() => normalizePolicy({ version: 1, agents: ['claude', 'claude'] }), /duplicates/);
+  assert.throws(() => normalizePolicy({ version: 1, language: 'rust' }), /language must be one of/);
   assert.throws(
     () => normalizePolicy({ version: 1, exceptions: [{ path: 'x', reason: 'r' }] }),
     /requires non-empty "owner"/
@@ -108,6 +117,79 @@ test('init creates policy and synced files; check passes; drift fails; sync repa
   assert.equal(res.code, 0);
   res = cli(root, ['check']);
   assert.equal(res.code, 0, res.out);
+});
+
+test('AGENTS.md notes above the generated block survive sync', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a.js', '');
+  assert.equal(cli(root, ['init', '--preset', 'ts-lib', '--language', 'js', '--agent', 'claude']).code, 0);
+  const md = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  writeFileSync(join(root, 'AGENTS.md'), '# Above\n\n' + md + '\n## Below\n\nKeep.\n');
+  assert.equal(cli(root, ['sync']).code, 0);
+  const after = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  assert.match(after, /# Above/);
+  assert.match(after, /Keep\./);
+  assert.equal(after.indexOf('# Above') < after.indexOf('treewarden:begin'), true);
+  assert.equal(after.indexOf('treewarden:end') < after.indexOf('Keep.'), true);
+});
+
+test('guard source embeds $-patterns in policy strings verbatim', () => {
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    exceptions: [{ path: 'x.js', rule: 'layout', reason: 'uses $& and $1', owner: 'team' }],
+  });
+  const src = guardSource(policy);
+  assert.match(src, /uses \$& and \$1/);
+});
+
+test('dependency-cruiser config uses modules.root without duplicating src and honors isolated:false', () => {
+  const root = tmpRepo();
+  const iso = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'ts', agents: ['claude'], integrations: { dependencyCruiser: true } });
+  const out = expectedOutputs(root, iso).find((o) => o.file === '.dependency-cruiser.cjs').apply(root);
+  assert.match(out, /'\^src\/modules\/\(/);
+  assert.doesNotMatch(out, /src\/src\/modules/);
+  assert.match(out, /pathNot: '\^src\/modules\/\$1\/'/);
+  const notIso = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'ts', agents: ['claude'], modules: { isolated: false }, integrations: { dependencyCruiser: true } });
+  const out2 = expectedOutputs(root, notIso).find((o) => o.file === '.dependency-cruiser.cjs').apply(root);
+  assert.match(out2, /forbidden: \[\],/);
+});
+
+test('ratchet --update is shrink-only once a baseline exists', () => {
+  const root = tmpRepo();
+  put(root, 'stray-legacy.js', '');
+  assert.equal(cli(root, ['init', '--preset', 'ts-lib', '--language', 'auto', '--agent', 'claude']).code, 0);
+  assert.equal(cli(root, ['ratchet', '--update']).code, 0);
+  put(root, 'stray-new.js', '');
+  const res = cli(root, ['ratchet', '--update']);
+  assert.equal(res.code, 0);
+  assert.match(res.out, /shrink-only: 1 new violation\(s\) not frozen/);
+  const baseline = JSON.parse(readFileSync(join(root, '.treewarden/baseline.json'), 'utf8'));
+  assert.equal(baseline.frozen.some((k) => k.includes('stray-new.js')), false);
+  assert.equal(cli(root, ['ratchet', '--update', '--full']).code, 0);
+  const baseline2 = JSON.parse(readFileSync(join(root, '.treewarden/baseline.json'), 'utf8'));
+  assert.equal(baseline2.frozen.some((k) => k.includes('stray-new.js')), true);
+});
+
+test('doctor flags missing guard script and drift on hook metadata', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a.js', '');
+  assert.equal(cli(root, ['init']).code, 0);
+  assert.equal(cli(root, ['ratchet', '--update']).code, 0);
+  const settingsFile = join(root, '.claude/settings.json');
+  const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  settings.hooks.PreToolUse[0].hooks[0].onFailure = 'continue';
+  writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
+  let res = cli(root, ['doctor']);
+  assert.equal(res.code, 1);
+  assert.match(res.out, /onFailure/);
+  res = cli(root, ['sync']);
+  assert.equal(res.code, 0);
+  assert.equal(cli(root, ['doctor']).code, 0);
 });
 
 test('AGENTS.md block is merged with pre-existing content and preserved on sync', () => {
