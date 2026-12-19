@@ -57,86 +57,72 @@ test('resolveLatestSemver picks the highest vX.Y.Z and skips floating majors and
   assert.equal(resolveLatestSemver({}), null);
 });
 
-test('updateActions rewrites a legacy SHA string pin to the latest plain string ref and regenerates the workflow', () => {
+test('updateActions refreshes exact vX.Y.Z pins to the latest version tag and regenerates the workflow', () => {
   const root = tmpRepo();
-  const oldSha = SHA('a');
-  writePolicy(root, { 'actions/checkout': oldSha });
+  writePolicy(root, { 'actions/checkout': 'v7.0.0' });
   const calls = [];
   const result = updateActions({
     root,
-    resolve: (action, ref) => {
-      calls.push([action, ref]);
-      return { ref: 'v7', sha: SHA('b') };
+    resolve: (action) => {
+      calls.push(action);
+      return 'v7.0.1';
     },
   });
-  assert.deepEqual(calls, [['actions/checkout', null]]);
-  assert.deepEqual(result.changes, [{ action: 'actions/checkout', from: oldSha, to: 'v7' }]);
+  assert.deepEqual(calls, ['actions/checkout']);
+  assert.deepEqual(result.changes, [{ action: 'actions/checkout', from: 'v7.0.0', to: 'v7.0.1' }]);
   assert.deepEqual(result.skipped, []);
 
   const doc = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
-  assert.equal(doc.integrations.ci.actionPins['actions/checkout'], 'v7');
+  assert.equal(doc.integrations.ci.actionPins['actions/checkout'], 'v7.0.1');
 
   const yaml = readFileSync(join(root, '.github/workflows/treewarden.yml'), 'utf8');
-  assert.match(yaml, /uses: actions\/checkout@v7\n/);
-  assert.doesNotMatch(yaml, new RegExp(SHA('b')));
+  assert.match(yaml, /uses: actions\/checkout@v7\.0\.1\n/);
   assert.doesNotMatch(yaml, /# v/);
 });
 
-test('updateActions refreshes exact vX.Y.Z pins and {ref, sha} objects, leaves floating majors and other refs alone', () => {
+test('updateActions leaves floating majors and other refs alone and skips null resolutions', () => {
   const root = tmpRepo();
   writePolicy(root, {
-    'actions/checkout': { ref: 'v6', sha: SHA('1') },
+    'actions/checkout': 'v7.1.0',
     'actions/setup-node': 'v5.0.7',
     'vmoranv/treewarden': 'v1',
-    'other/action': 'main',
-    'other/sha-object': { ref: null, sha: SHA('2') },
   });
   const seen = [];
   const result = updateActions({
     root,
-    resolve: (action, ref) => {
-      seen.push([action, ref]);
-      if (action === 'other/sha-object') return null;
-      return { ref: action === 'actions/setup-node' ? 'v5.0.8' : 'v7.0.1', sha: SHA('3') };
+    resolve: (action) => {
+      seen.push(action);
+      if (action === 'actions/setup-node') return null;
+      return 'v7.2.0';
     },
   });
-  assert.deepEqual(seen, [
-    ['actions/checkout', null],
-    ['actions/setup-node', null],
-    ['other/sha-object', null],
-  ]);
-  assert.deepEqual(result.changes, [
-    { action: 'actions/checkout', from: { ref: 'v6', sha: SHA('1') }, to: 'v7.0.1' },
-    { action: 'actions/setup-node', from: 'v5.0.7', to: 'v5.0.8' },
-  ]);
-  assert.deepEqual(result.skipped, ['other/sha-object']);
+  assert.deepEqual(seen, ['actions/checkout', 'actions/setup-node']);
+  assert.deepEqual(result.changes, [{ action: 'actions/checkout', from: 'v7.1.0', to: 'v7.2.0' }]);
+  assert.deepEqual(result.skipped, ['actions/setup-node']);
   const doc = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
   const pins = doc.integrations.ci.actionPins;
-  assert.equal(pins['actions/checkout'], 'v7.0.1');
-  assert.equal(pins['actions/setup-node'], 'v5.0.8');
+  assert.equal(pins['actions/checkout'], 'v7.2.0');
+  assert.equal(pins['actions/setup-node'], 'v5.0.7');
   assert.equal(pins['vmoranv/treewarden'], 'v1');
-  assert.equal(pins['other/action'], 'main');
-  assert.deepEqual(pins['other/sha-object'], { ref: null, sha: SHA('2') });
 
   const yaml = readFileSync(join(root, '.github/workflows/treewarden.yml'), 'utf8');
-  assert.match(yaml, /uses: actions\/checkout@v7\.0\.1\n/);
-  assert.match(yaml, /uses: actions\/setup-node@v5\.0\.8\n/);
+  assert.match(yaml, /uses: actions\/checkout@v7\.2\.0\n/);
   assert.match(yaml, /uses: vmoranv\/treewarden@v1\n/);
 });
 
 test('updateActions honors --only and CLI reports updates, skipped, and errors with exit codes', () => {
   const root = tmpRepo();
-  writePolicy(root, { 'actions/checkout': SHA('1'), 'actions/setup-node': SHA('2'), 'vmoranv/treewarden': 'v1' });
+  writePolicy(root, { 'actions/checkout': 'v7.0.0', 'actions/setup-node': 'v5.0.0', 'vmoranv/treewarden': 'v1' });
   const result = updateActions({
     root,
     only: 'actions/setup-node',
-    resolve: () => ({ ref: 'v5', sha: SHA('9') }),
+    resolve: () => 'v5.0.1',
   });
   assert.deepEqual(result.changes.map((c) => c.action), ['actions/setup-node']);
-  assert.equal(result.changes[0].to, 'v5');
+  assert.equal(result.changes[0].to, 'v5.0.1');
   const doc = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
-  assert.equal(doc.integrations.ci.actionPins['actions/checkout'], SHA('1'));
-  assert.equal(doc.integrations.ci.actionPins['actions/setup-node'], 'v5');
+  assert.equal(doc.integrations.ci.actionPins['actions/checkout'], 'v7.0.0');
+  assert.equal(doc.integrations.ci.actionPins['actions/setup-node'], 'v5.0.1');
   assert.equal(doc.integrations.ci.actionPins['vmoranv/treewarden'], 'v1');
 
   // CLI: no pin matches -> nothing to do, exit 0

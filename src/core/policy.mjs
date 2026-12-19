@@ -276,48 +276,27 @@ function normalizeAliases(value, label) {
   return sorted;
 }
 
-function assertSha(value, label) {
-  if (typeof value !== 'string' || !/^[0-9a-fA-F]{40}$/.test(value.trim())) {
-    throw new Error(`treewarden.json: ${label} must be a 40-character hex commit SHA`);
-  }
-  return value.trim();
-}
-
 function normalizeActionRef(value, label) {
   if (typeof value !== 'string') {
-    throw new Error(`treewarden.json: ${label} must be a non-empty string`);
+    throw new Error(`treewarden.json: ${label} must be a version tag string (e.g. "v1" or "v1.0.9")`);
   }
   if (!value.trim()) {
-    throw new Error(`treewarden.json: ${label} must be a non-empty string`);
+    throw new Error(`treewarden.json: ${label} must be a non-empty version tag string`);
   }
   if (/\s/.test(value) || value.includes('#')) {
     throw new Error(`treewarden.json: ${label} must not contain whitespace or "#"`);
   }
-  return value;
+  if (/^[0-9a-f]{40}$/i.test(value.trim())) {
+    throw new Error(`treewarden.json: ${label} must be a version tag (e.g. "v1" or "v1.0.9"), not a commit SHA`);
+  }
+  if (!/^v?\d+(\.\d+){0,2}$/.test(value.trim())) {
+    throw new Error(`treewarden.json: ${label} must be a version tag like "v1" or "v1.0.9"`);
+  }
+  return value.trim();
 }
 
-const SHA_RE = /^[0-9a-f]{40}$/i;
-
 function normalizeActionPin(value, label) {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (SHA_RE.test(trimmed)) return { ref: null, sha: trimmed };
-    return { ref: normalizeActionRef(value, label), sha: null };
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(
-      `treewarden.json: ${label} must be a version ref (e.g. "v1" or "v1.0.8"), a 40-character hex commit SHA, or an object with "ref" and/or "sha"`
-    );
-  }
-  rejectUnknownKeys(value, ['ref', 'sha'], label);
-  const hasRef = value.ref !== undefined && value.ref !== null;
-  const hasSha = value.sha !== undefined && value.sha !== null;
-  if (!hasRef && !hasSha) {
-    throw new Error(`treewarden.json: ${label} must set "ref" or "sha"`);
-  }
-  const ref = hasRef ? normalizeActionRef(value.ref, `${label}.ref`) : null;
-  const sha = hasSha ? assertSha(value.sha, `${label}.sha`) : null;
-  return { ref, sha };
+  return normalizeActionRef(value, label);
 }
 
 function normalizeActionPins(value, label) {

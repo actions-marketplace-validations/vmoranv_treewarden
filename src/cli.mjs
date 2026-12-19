@@ -263,7 +263,7 @@ export function run(argv, opts = {}) {
         const only = flags.only === true ? undefined : flags.only ? String(flags.only) : undefined;
         const result = updateActions({ root, only });
         for (const c of result.changes) {
-          const from = c.from && typeof c.from === 'object' ? (c.from.ref ? `${c.from.ref}${c.from.sha ? ` (${c.from.sha.slice(0, 12)})` : ''}` : c.from.sha) : c.from;
+          const from = c.from;
           log(`updated ${c.action} ${from} -> ${c.to}`);
         }
         for (const s of result.skipped) log(`skipped ${s} (no tag)`);
@@ -288,7 +288,7 @@ export function run(argv, opts = {}) {
             '  ratchet --update [--full]  freeze current violations (shrink-only when a baseline exists)',
             '  audit [dir] [--strict]  scan a directory tree for repo policies and report a pass table',
             '  doctor               verify policy file, guard scripts, hooks fail-closed config and baseline',
-            '  update-actions [--only <owner/repo>]  refresh exact-version / SHA action pins to the latest release tag and re-sync',
+            '  update-actions [--only <owner/repo>]  refresh exact-version action pins (vX.Y.Z) to the latest release tag and re-sync',
             '',
             'Docs: https://github.com/vmoranv/treewarden',
           ].join('\n')

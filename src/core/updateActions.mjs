@@ -71,67 +71,22 @@ function lsRemote(args) {
   });
 }
 
-// Resolves an action to { ref, sha } using `git ls-remote` against its GitHub repository.
-// With a ref, looks up refs/tags/<ref> then refs/heads/<ref>; without one, picks the latest vX.Y.Z tag.
-export function defaultResolveRef(action, ref) {
+// Resolves an action to its latest release tag using `git ls-remote --tags` against its GitHub repo.
+export function defaultResolveRef(action) {
   const url = `https://github.com/${action}.git`;
-  if (ref) {
-    const out = lsRemote(['ls-remote', url, `refs/tags/${ref}`, `refs/heads/${ref}`]);
-    let sha = null;
-    for (const rawLine of out.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      const [candidate, name] = line.split(/\t/);
-      if (!candidate || !name || !SHA_RE.test(candidate)) continue;
-      if (name === `refs/tags/${ref}^{}`) {
-        sha = candidate;
-        break;
-      }
-      if (!sha && (name === `refs/tags/${ref}` || name === `refs/heads/${ref}`)) sha = candidate;
-    }
-    return sha ? { ref, sha } : null;
-  }
   const tags = parseLsRemoteTags(lsRemote(['ls-remote', '--tags', url]));
-  const latest = resolveLatestSemver(tags);
-  return latest ? { ref: latest, sha: tags[latest] } : null;
+  return resolveLatestSemver(tags);
 }
 
 const EXACT_SEMVER_RE = /^v\d+\.\d+\.\d+$/;
 
-function normalizePin(value) {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return SHA_RE.test(trimmed) ? { ref: null, sha: trimmed } : { ref: trimmed, sha: null };
-  }
-  if (value && typeof value === 'object') {
-    return { ref: value.ref ?? value.sha ?? null, sha: value.sha ?? null };
-  }
-  return { ref: null, sha: null };
-}
-
-// Pins refreshed to the latest semver tag: legacy SHA pins, `{ ref, sha }` objects, and exact
-// `vX.Y.Z` ref pins. Floating majors (`v1`) and other refs are left alone (they auto-update).
 function shouldRefresh(pin) {
-  if (typeof pin === 'string') {
-    const trimmed = pin.trim();
-    return SHA_RE.test(trimmed) || EXACT_SEMVER_RE.test(trimmed);
-  }
-  if (pin && typeof pin === 'object') {
-    if (pin.sha) return true;
-    return typeof pin.ref === 'string' && EXACT_SEMVER_RE.test(pin.ref.trim());
-  }
-  return false;
+  return typeof pin === 'string' && EXACT_SEMVER_RE.test(pin.trim());
 }
 
-function changeFrom(pin, current) {
-  if (typeof pin === 'string') return pin;
-  if (pin && typeof pin === 'object' && current.sha) return { ref: current.ref, sha: current.sha };
-  return current.ref;
-}
-
-// Updates refreshable actionPins (legacy SHA pins, `{ ref, sha }` objects, and exact `vX.Y.Z` refs)
-// to the resolver's latest release tag, stored as a plain string ref; floating majors and other
-// refs are left unchanged. Rewrites the file, then re-syncs generated files.
+// Updates refreshable actionPins (exact `vX.Y.Z` version tags) to the resolver's latest release
+// tag string; floating majors (`v1`) and other refs are left unchanged. Rewrites the file, then
+// re-syncs generated files.
 // Returns { changes: [{ action, from, to }], skipped: [action], errors: [{ action, message }] }.
 export function updateActions({ root, only, resolve: resolver = defaultResolveRef }) {
   root = resolve(root);
@@ -148,24 +103,22 @@ export function updateActions({ root, only, resolve: resolver = defaultResolveRe
   for (const action of actions) {
     const pin = pins[action];
     if (!shouldRefresh(pin)) continue;
-    const current = normalizePin(pin);
     let resolved;
     try {
-      // Refresh to the upstream latest semver tag (not the currently pinned ref).
-      resolved = resolver(action, null);
+      resolved = resolver(action);
     } catch (err) {
       errors.push({ action, message: err && err.message ? err.message : String(err) });
       continue;
     }
-    if (!resolved || !resolved.ref) {
+    const nextValue = resolved && typeof resolved === 'object' ? resolved.ref : resolved;
+    if (!nextValue || typeof nextValue !== 'string') {
       skipped.push(action);
       continue;
     }
-    const nextValue = String(resolved.ref);
-    const same = nextValue === current.ref && !current.sha;
+    const same = nextValue === pin;
     pins[action] = nextValue;
     mutated = true;
-    if (!same) changes.push({ action, from: changeFrom(pin, current), to: nextValue });
+    if (!same) changes.push({ action, from: pin, to: nextValue });
   }
 
   if (mutated) {

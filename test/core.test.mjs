@@ -420,24 +420,23 @@ test('normalizePolicy validates modules.aliases and normalizes values', () => {
   assert.deepEqual(defaultPolicy.modules.aliases, {});
 });
 
-test('workflow generation pins action SHAs from integrations.ci.actionPins and honors enabled:false', () => {
-  const sha = 'a'.repeat(40);
+test('workflow generation pins version tags from integrations.ci.actionPins and honors enabled:false', () => {
   const pinned = normalizePolicy({
     version: 1,
     preset: 'ts-lib',
     language: 'js',
     agents: ['claude'],
-    integrations: { ci: { enabled: true, actionPins: { 'actions/checkout': sha, 'actions/setup-node': sha, 'vmoranv/treewarden': sha } } },
+    integrations: { ci: { enabled: true, actionPins: { 'actions/checkout': 'v7', 'actions/setup-node': 'v5.0.1', 'vmoranv/treewarden': 'v1' } } },
   });
   const root = tmpRepo();
   const outputs = expectedOutputs(root, pinned);
   const wf = outputs.find((o) => o.file === '.github/workflows/treewarden.yml');
   assert.ok(wf);
   const yaml = wf.apply(root);
-  assert.match(yaml, new RegExp(`uses: actions/checkout@${sha}`));
-  assert.match(yaml, new RegExp(`uses: actions/setup-node@${sha}`));
-  assert.match(yaml, new RegExp(`uses: vmoranv/treewarden@${sha}`));
-  assert.doesNotMatch(yaml, /uses: actions\/checkout@v5/);
+  assert.match(yaml, /uses: actions\/checkout@v7\n/);
+  assert.match(yaml, /uses: actions\/setup-node@v5\.0\.1\n/);
+  assert.match(yaml, /uses: vmoranv\/treewarden@v1\n/);
+  assert.doesNotMatch(yaml, /# v/);
 
   const disabled = normalizePolicy({
     version: 1,
@@ -454,103 +453,9 @@ test('workflow generation pins action SHAs from integrations.ci.actionPins and h
   const plainYaml = expectedOutputs(root, plain).find((o) => o.file === '.github/workflows/treewarden.yml').apply(root);
   assert.match(plainYaml, /uses: actions\/checkout@v5/);
   assert.match(plainYaml, /uses: vmoranv\/treewarden@v1/);
-  assert.doesNotMatch(plainYaml, /uses: .* # /);
 });
 
-test('actionPins normalize legacy string pins and ref+sha objects; workflow emits SHA with # ref comment', () => {
-  const sha = 'b'.repeat(40);
-  const legacy = normalizePolicy({
-    version: 1,
-    preset: 'ts-lib',
-    language: 'js',
-    agents: ['claude'],
-    integrations: { ci: { actionPins: { 'actions/checkout': sha } } },
-  });
-  assert.deepEqual(legacy.integrations.ciActionPins, { 'actions/checkout': { ref: null, sha } });
-  const legacyYaml = expectedOutputs(tmpRepo(), legacy).find((o) => o.file === '.github/workflows/treewarden.yml').apply(tmpRepo());
-  assert.match(legacyYaml, new RegExp(`uses: actions/checkout@${sha}\\n`));
-  assert.doesNotMatch(legacyYaml, /uses: .* # /);
-
-  const objectPins = normalizePolicy({
-    version: 1,
-    preset: 'ts-lib',
-    language: 'js',
-    agents: ['claude'],
-    integrations: {
-      ci: {
-        actionPins: {
-          'actions/checkout': { ref: 'v5', sha },
-          'vmoranv/treewarden': { ref: 'v1.0.2', sha },
-          'actions/setup-node': { sha },
-        },
-      },
-    },
-  });
-  assert.deepEqual(objectPins.integrations.ciActionPins, {
-    'actions/checkout': { ref: 'v5', sha },
-    'actions/setup-node': { ref: null, sha },
-    'vmoranv/treewarden': { ref: 'v1.0.2', sha },
-  });
-  const root = tmpRepo();
-  const yaml = expectedOutputs(root, objectPins).find((o) => o.file === '.github/workflows/treewarden.yml').apply(root);
-  assert.match(yaml, new RegExp(`uses: actions/checkout@${sha} # v5\\n`));
-  assert.match(yaml, new RegExp(`uses: vmoranv/treewarden@${sha} # v1\\.0\\.2\\n`));
-  assert.match(yaml, new RegExp(`uses: actions/setup-node@${sha}\\n`));
-
-  const withRef = (ref) => () =>
-    normalizePolicy({
-      version: 1,
-      preset: 'ts-lib',
-      language: 'js',
-      agents: ['claude'],
-      integrations: { ci: { actionPins: { 'actions/checkout': { ref, sha } } } },
-    });
-  assert.throws(withRef(''), /ref must be a non-empty string/);
-  assert.throws(withRef('   '), /ref must be a non-empty string/);
-  assert.throws(withRef('v5 '), /whitespace/);
-  assert.throws(withRef('v 5'), /whitespace/);
-  assert.throws(withRef('v5#x'), /whitespace/);
-  assert.throws(withRef(5), /ref must be a non-empty string/);
-  assert.throws(
-    () =>
-      normalizePolicy({
-        version: 1,
-        preset: 'ts-lib',
-        language: 'js',
-        agents: ['claude'],
-        integrations: { ci: { actionPins: { 'actions/checkout': { sha, tag: 'v5' } } } },
-      }),
-    /unknown key "integrations\.ci\.actionPins\.actions\/checkout\.tag"/
-  );
-  // version ref pins (string or {ref}) normalize to { ref, sha: null } and emit @ref with no comment
-  const versionPins = normalizePolicy({
-    version: 1,
-    preset: 'ts-lib',
-    language: 'js',
-    agents: ['claude'],
-    integrations: {
-      ci: {
-        actionPins: {
-          'actions/checkout': 'v7',
-          'actions/setup-node': 'v5.0.1',
-          'vmoranv/treewarden': { ref: 'v1' },
-        },
-      },
-    },
-  });
-  assert.deepEqual(versionPins.integrations.ciActionPins, {
-    'actions/checkout': { ref: 'v7', sha: null },
-    'actions/setup-node': { ref: 'v5.0.1', sha: null },
-    'vmoranv/treewarden': { ref: 'v1', sha: null },
-  });
-  const versionRoot = tmpRepo();
-  const versionYaml = expectedOutputs(versionRoot, versionPins).find((o) => o.file === '.github/workflows/treewarden.yml').apply(versionRoot);
-  assert.match(versionYaml, /uses: actions\/checkout@v7\n/);
-  assert.match(versionYaml, /uses: actions\/setup-node@v5\.0\.1\n/);
-  assert.match(versionYaml, /uses: vmoranv\/treewarden@v1\n/);
-  assert.doesNotMatch(versionYaml, /# v/);
-
-  // invalid pins are rejected
+test('actionPins accept version tag strings only; SHA pins and objects are rejected', () => {
   const badPin = (value) => () =>
     normalizePolicy({
       version: 1,
@@ -559,24 +464,15 @@ test('actionPins normalize legacy string pins and ref+sha objects; workflow emit
       agents: ['claude'],
       integrations: { ci: { actionPins: { 'actions/checkout': value } } },
     });
-  assert.throws(badPin(''), /must be a non-empty string/);
-  assert.throws(badPin('  '), /must be a non-empty string/);
+  assert.throws(badPin(''), /must be a non-empty version tag string/);
+  assert.throws(badPin('  '), /must be a non-empty version tag string/);
   assert.throws(badPin('v7 x'), /whitespace/);
-  assert.throws(badPin(5), /must be a version ref/);
-  assert.throws(badPin({}), /must set "ref" or "sha"/);
-  assert.throws(badPin({ ref: null, sha: null }), /must set "ref" or "sha"/);
-  assert.throws(badPin({ ref: 'v5', sha: 'not-a-sha' }), /40-character hex commit SHA/);
-  assert.throws(badPin({ ref: 'v5', sha: '' }), /40-character hex commit SHA/);
-  assert.throws(badPin({ ref: 'v 5' }), /whitespace/);
-  // valid { ref, sha } objects still accepted (backward compatible)
-  const both = normalizePolicy({
-    version: 1,
-    preset: 'ts-lib',
-    language: 'js',
-    agents: ['claude'],
-    integrations: { ci: { actionPins: { 'actions/checkout': { ref: 'v5', sha } } } },
-  });
-  assert.deepEqual(both.integrations.ciActionPins, { 'actions/checkout': { ref: 'v5', sha } });
+  assert.throws(badPin('v7#x'), /whitespace/);
+  assert.throws(badPin('a'.repeat(40)), /not a commit SHA/);
+  assert.throws(badPin('main'), /must be a version tag like/);
+  assert.throws(badPin(5), /must be a version tag string/);
+  assert.throws(badPin({ ref: 'v5' }), /must be a version tag string/);
+  assert.throws(badPin({ sha: 'a'.repeat(40) }), /must be a version tag string/);
 });
 
 test('boundary scanner flags cross-module imports through static template literals', () => {
