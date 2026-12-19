@@ -203,7 +203,10 @@ function loadGuardPolicy() {
         )
       : [],
     rules: Array.isArray(raw && raw.rules)
-      ? raw.rules.filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && typeof r.type === 'string')
+      ? raw.rules.filter(
+          (r) =>
+            r && typeof r === 'object' && typeof r.id === 'string' && typeof r.type === 'string',
+        )
       : [],
   };
 }
@@ -427,7 +430,9 @@ function isExcepted(rel, rule) {
       (e.rule === 'all' ||
         e.rule === rule ||
         (e.rule === 'rules' && rule.startsWith('rules/')) ||
-        (typeof e.rule === 'string' && e.rule.startsWith('rules/') && rule.startsWith(e.rule + '/'))) &&
+        (typeof e.rule === 'string' &&
+          e.rule.startsWith('rules/') &&
+          rule.startsWith(e.rule + '/'))) &&
       globToRegex(e.path).test(rel),
   );
 }
