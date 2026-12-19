@@ -118,7 +118,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: vmoranv/treewarden@main
+      - uses: vmoranv/treewarden@v1
         with:
           args: check
 `;
