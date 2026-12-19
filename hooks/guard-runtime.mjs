@@ -58,6 +58,9 @@ const RESULT = (() => {
   }
 })();
 
+function stringList(value) {
+  return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
+}
 function stripJsonc(text) {
   let out = '';
   let i = 0;
@@ -149,16 +152,14 @@ function loadGuardPolicy() {
   const layout = raw && typeof raw.layout === 'object' && raw.layout ? raw.layout : {};
   const guard = raw && typeof raw.guard === 'object' && raw.guard ? raw.guard : {};
   const modules = raw && typeof raw.modules === 'object' && raw.modules ? raw.modules : {};
-  const strings = (value) =>
-    Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
   const aliases = normalizeGuardAliases(
     modules.aliases === undefined ? detectGuardAliases(root) : modules.aliases,
   );
   return {
     layout: {
-      allow: strings(layout.allow),
-      deny: strings(layout.deny),
-      ignore: strings(layout.ignore),
+      allow: stringList(layout.allow),
+      deny: stringList(layout.deny),
+      ignore: stringList(layout.ignore),
     },
     modules: {
       root:
@@ -168,7 +169,7 @@ function loadGuardPolicy() {
       isolated: modules.isolated !== false,
       aliases,
     },
-    guard: { protected: strings(guard.protected) },
+    guard: { protected: stringList(guard.protected) },
     exceptions: Array.isArray(raw && raw.exceptions)
       ? raw.exceptions.filter(
           (e) =>
