@@ -522,17 +522,61 @@ test('actionPins normalize legacy string pins and ref+sha objects; workflow emit
       }),
     /unknown key "integrations\.ci\.actionPins\.actions\/checkout\.tag"/
   );
-  assert.throws(
-    () =>
-      normalizePolicy({
-        version: 1,
-        preset: 'ts-lib',
-        language: 'js',
-        agents: ['claude'],
-        integrations: { ci: { actionPins: { 'actions/checkout': { ref: 'v5' } } } },
-      }),
-    /sha is required/
-  );
+  // version ref pins (string or {ref}) normalize to { ref, sha: null } and emit @ref with no comment
+  const versionPins = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    integrations: {
+      ci: {
+        actionPins: {
+          'actions/checkout': 'v7',
+          'actions/setup-node': 'v5.0.1',
+          'vmoranv/treewarden': { ref: 'v1' },
+        },
+      },
+    },
+  });
+  assert.deepEqual(versionPins.integrations.ciActionPins, {
+    'actions/checkout': { ref: 'v7', sha: null },
+    'actions/setup-node': { ref: 'v5.0.1', sha: null },
+    'vmoranv/treewarden': { ref: 'v1', sha: null },
+  });
+  const versionRoot = tmpRepo();
+  const versionYaml = expectedOutputs(versionRoot, versionPins).find((o) => o.file === '.github/workflows/treewarden.yml').apply(versionRoot);
+  assert.match(versionYaml, /uses: actions\/checkout@v7\n/);
+  assert.match(versionYaml, /uses: actions\/setup-node@v5\.0\.1\n/);
+  assert.match(versionYaml, /uses: vmoranv\/treewarden@v1\n/);
+  assert.doesNotMatch(versionYaml, /# v/);
+
+  // invalid pins are rejected
+  const badPin = (value) => () =>
+    normalizePolicy({
+      version: 1,
+      preset: 'ts-lib',
+      language: 'js',
+      agents: ['claude'],
+      integrations: { ci: { actionPins: { 'actions/checkout': value } } },
+    });
+  assert.throws(badPin(''), /must be a non-empty string/);
+  assert.throws(badPin('  '), /must be a non-empty string/);
+  assert.throws(badPin('v7 x'), /whitespace/);
+  assert.throws(badPin(5), /must be a version ref/);
+  assert.throws(badPin({}), /must set "ref" or "sha"/);
+  assert.throws(badPin({ ref: null, sha: null }), /must set "ref" or "sha"/);
+  assert.throws(badPin({ ref: 'v5', sha: 'not-a-sha' }), /40-character hex commit SHA/);
+  assert.throws(badPin({ ref: 'v5', sha: '' }), /40-character hex commit SHA/);
+  assert.throws(badPin({ ref: 'v 5' }), /whitespace/);
+  // valid { ref, sha } objects still accepted (backward compatible)
+  const both = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    integrations: { ci: { actionPins: { 'actions/checkout': { ref: 'v5', sha } } } },
+  });
+  assert.deepEqual(both.integrations.ciActionPins, { 'actions/checkout': { ref: 'v5', sha } });
 });
 
 test('boundary scanner flags cross-module imports through static template literals', () => {

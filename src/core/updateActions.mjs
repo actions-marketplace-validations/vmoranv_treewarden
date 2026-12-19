@@ -96,14 +96,42 @@ export function defaultResolveRef(action, ref) {
   return latest ? { ref: latest, sha: tags[latest] } : null;
 }
 
+const EXACT_SEMVER_RE = /^v\d+\.\d+\.\d+$/;
+
 function normalizePin(value) {
-  if (typeof value === 'string') return { ref: null, sha: value };
-  if (value && typeof value === 'object') return { ref: value.ref ?? null, sha: value.sha };
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return SHA_RE.test(trimmed) ? { ref: null, sha: trimmed } : { ref: trimmed, sha: null };
+  }
+  if (value && typeof value === 'object') {
+    return { ref: value.ref ?? value.sha ?? null, sha: value.sha ?? null };
+  }
   return { ref: null, sha: null };
 }
 
-// Updates every pinned action in treewarden.json's integrations.ci.actionPins to the resolver's
-// latest { ref, sha }, rewrites the file, then re-syncs generated files.
+// Pins refreshed to the latest semver tag: legacy SHA pins, `{ ref, sha }` objects, and exact
+// `vX.Y.Z` ref pins. Floating majors (`v1`) and other refs are left alone (they auto-update).
+function shouldRefresh(pin) {
+  if (typeof pin === 'string') {
+    const trimmed = pin.trim();
+    return SHA_RE.test(trimmed) || EXACT_SEMVER_RE.test(trimmed);
+  }
+  if (pin && typeof pin === 'object') {
+    if (pin.sha) return true;
+    return typeof pin.ref === 'string' && EXACT_SEMVER_RE.test(pin.ref.trim());
+  }
+  return false;
+}
+
+function changeFrom(pin, current) {
+  if (typeof pin === 'string') return pin;
+  if (pin && typeof pin === 'object' && current.sha) return { ref: current.ref, sha: current.sha };
+  return current.ref;
+}
+
+// Updates refreshable actionPins (legacy SHA pins, `{ ref, sha }` objects, and exact `vX.Y.Z` refs)
+// to the resolver's latest release tag, stored as a plain string ref; floating majors and other
+// refs are left unchanged. Rewrites the file, then re-syncs generated files.
 // Returns { changes: [{ action, from, to }], skipped: [action], errors: [{ action, message }] }.
 export function updateActions({ root, only, resolve: resolver = defaultResolveRef }) {
   root = resolve(root);
@@ -118,7 +146,9 @@ export function updateActions({ root, only, resolve: resolver = defaultResolveRe
   let mutated = false;
 
   for (const action of actions) {
-    const current = normalizePin(pins[action]);
+    const pin = pins[action];
+    if (!shouldRefresh(pin)) continue;
+    const current = normalizePin(pin);
     let resolved;
     try {
       // Refresh to the upstream latest semver tag (not the currently pinned ref).
@@ -127,15 +157,15 @@ export function updateActions({ root, only, resolve: resolver = defaultResolveRe
       errors.push({ action, message: err && err.message ? err.message : String(err) });
       continue;
     }
-    if (!resolved) {
+    if (!resolved || !resolved.ref) {
       skipped.push(action);
       continue;
     }
-    const next = { ref: resolved.ref ?? null, sha: resolved.sha };
-    const same = next.ref === current.ref && next.sha === current.sha;
-    pins[action] = next;
+    const nextValue = String(resolved.ref);
+    const same = nextValue === current.ref && !current.sha;
+    pins[action] = nextValue;
     mutated = true;
-    if (!same) changes.push({ action, from: current, to: next });
+    if (!same) changes.push({ action, from: changeFrom(pin, current), to: nextValue });
   }
 
   if (mutated) {
