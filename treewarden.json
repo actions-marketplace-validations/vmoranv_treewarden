@@ -100,8 +100,8 @@
           "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
         },
         "vmoranv/treewarden": {
-          "ref": "v1.0.6",
-          "sha": "7d58b25fe3a1ac322dff01c37f98d392b3883566"
+          "ref": "v1.0.7",
+          "sha": "e80e17d730170a4ec2234d8b5aed68b41ec45864"
         }
       }
     },
