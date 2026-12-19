@@ -189,3 +189,37 @@ test('guard honors exceptions scoped by rule', () => {
   assert.equal(r.code, 0);
   assert.equal(r.stdout, '');
 });
+
+test('guard denies cross-module imports through modules.aliases', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.modules.isolated = true;
+  p.modules.aliases = { '@modules': 'src/modules' };
+  writeFileSync(file, JSON.stringify(p));
+  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
+
+  const blocked = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/modules/a/x.js'), content: 'import y from "@modules/b/y";\n' },
+  });
+  assert.equal(blocked.code, 0);
+  let out = JSON.parse(blocked.stdout);
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /must not import each other/);
+
+  const same = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/modules/a/x.js'), content: 'import z from "@modules/a/z";\n' },
+  });
+  assert.equal(same.code, 0);
+  assert.equal(same.stdout, '');
+
+  const relative = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/modules/a/x.js'), content: "import w from '../b/w';\n" },
+  });
+  assert.equal(relative.code, 0);
+  out = JSON.parse(relative.stdout);
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+});

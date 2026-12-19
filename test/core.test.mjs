@@ -309,3 +309,93 @@ test('unknown command exits 2 with an error message', () => {
   assert.equal(res.code, 2);
   assert.match(res.out, /unknown command/);
 });
+
+test('boundary scanner resolves modules.aliases and flags cross-alias imports only', () => {
+  const root = tmpRepo();
+  put(root, 'src/modules/auth/a.js', "import { x } from '@modules/billing/b.js';\n");
+  put(root, 'src/modules/billing/b.js', "import { x } from '@modules/auth/a.js';\n");
+  put(root, 'src/modules/auth/same.js', "import { y } from '@modules/auth/util.js';\n");
+  put(root, 'src/modules/auth/util.js', 'export const y = 1;\n');
+  put(root, 'src/modules/auth/core.js', "import { c } from '@core/thing.js';\n");
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    modules: { root: 'src/modules', isolated: true, aliases: { '@modules': 'src/modules', '@core': 'src/core' } },
+  });
+  const v = boundaryViolations(root, policy, [
+    'src/modules/auth/a.js',
+    'src/modules/billing/b.js',
+    'src/modules/auth/same.js',
+    'src/modules/auth/util.js',
+    'src/modules/auth/core.js',
+  ]);
+  assert.deepEqual(
+    v.map((x) => [x.rule, x.file]),
+    [
+      ['modules/cross-module', 'src/modules/auth/a.js'],
+      ['modules/cross-module', 'src/modules/billing/b.js'],
+    ]
+  );
+  assert.match(v[0].detail, /@modules\/billing\/b\.js/);
+  assert.match(v[1].detail, /billing.*auth/);
+});
+
+test('normalizePolicy validates modules.aliases and normalizes values', () => {
+  assert.throws(() => normalizePolicy({ version: 1, modules: { aliases: 'nope' } }), /modules\.aliases must be an object/);
+  assert.throws(() => normalizePolicy({ version: 1, modules: { aliases: ['a'] } }), /modules\.aliases must be an object/);
+  assert.throws(() => normalizePolicy({ version: 1, modules: { aliases: { '@a': '/abs' } } }), /modules\.alias|modules\.aliases\.@a/);
+  assert.throws(() => normalizePolicy({ version: 1, modules: { aliases: { '@a': '../out' } } }), /modules\.aliases\.@a/);
+  assert.throws(() => normalizePolicy({ version: 1, modules: { aliases: { '': 'src/modules' } } }), /modules\.aliases keys must be non-empty/);
+  assert.throws(
+    () => normalizePolicy({ version: 1, modules: { aliases: { '@a/': 'src/a', '@a': 'src/b' } } }),
+    /duplicate alias/
+  );
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    modules: { aliases: { '@modules/': 'src/modules', '@core': './src/core' } },
+  });
+  assert.deepEqual(policy.modules.aliases, { '@core': 'src/core', '@modules': 'src/modules' });
+  const defaultPolicy = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
+  assert.deepEqual(defaultPolicy.modules.aliases, {});
+});
+
+test('workflow generation pins action SHAs from integrations.ci.actionPins and honors enabled:false', () => {
+  const sha = 'a'.repeat(40);
+  const pinned = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    integrations: { ci: { enabled: true, actionPins: { 'actions/checkout': sha, 'actions/setup-node': sha, 'vmoranv/treewarden': sha } } },
+  });
+  const root = tmpRepo();
+  const outputs = expectedOutputs(root, pinned);
+  const wf = outputs.find((o) => o.file === '.github/workflows/treewarden.yml');
+  assert.ok(wf);
+  const yaml = wf.apply(root);
+  assert.match(yaml, new RegExp(`uses: actions/checkout@${sha}`));
+  assert.match(yaml, new RegExp(`uses: actions/setup-node@${sha}`));
+  assert.match(yaml, new RegExp(`uses: vmoranv/treewarden@${sha}`));
+  assert.doesNotMatch(yaml, /uses: actions\/checkout@v5/);
+
+  const disabled = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    integrations: { ci: { enabled: false } },
+  });
+  assert.equal(expectedOutputs(root, disabled).some((o) => o.file === '.github/workflows/treewarden.yml'), false);
+  assert.equal(disabled.integrations.ci, false);
+
+  // boolean ci true keeps default refs
+  const plain = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
+  const plainYaml = expectedOutputs(root, plain).find((o) => o.file === '.github/workflows/treewarden.yml').apply(root);
+  assert.match(plainYaml, /uses: actions\/checkout@v5/);
+  assert.match(plainYaml, /uses: vmoranv\/treewarden@v1/);
+});

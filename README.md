@@ -65,7 +65,7 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
     "deny": ["src/internal/**"],
     "ignore": ["node_modules/**", "dist/**"]
   },
-  "modules": { "root": "src/modules", "isolated": true },
+  "modules": { "root": "src/modules", "isolated": true, "aliases": { "@modules": "src/modules" } },
   "guard": { "protected": [".claude/**", ".treewarden/**"] },
   "exceptions": [
     { "path": "legacy.js", "rule": "layout", "reason": "frozen shim", "owner": "team-web" }
@@ -77,6 +77,10 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
 
 Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character. `init` writes `$schema` pointing at the raw GitHub schema URL.
 
+`modules.aliases` maps import prefixes to repo-relative directories; module boundary scanning (`check` and the write-guard) resolves alias imports, not only relative ones, so cross-module imports through `@modules/...` are caught too.
+
+`integrations.ci` is `true`/`false`, or an object `{ "enabled": true, "actionPins": { "owner/repo": "<40-char commit SHA>" } }` to pin the generated workflow's `actions/checkout` and `actions/setup-node` by full commit SHA.
+
 Presets: `ts-lib`, `ts-service`, `py-service`, `go-service`, `nx-monorepo`, `generic`. Presets only seed `init`; after that the explicit file is used as written.
 
 Validation is strict: `version: 1`, unknown top-level or nested keys, wrong types, duplicate/empty `agents`, absolute or root-escaping `modules.root`/`ratchet.baseline`, and exceptions missing `reason` or `owner` are rejected with an error naming the offending field.
@@ -85,11 +89,11 @@ Validation is strict: `version: 1`, unknown top-level or nested keys, wrong type
 
 | layer | file(s) | what blocks |
 | --- | --- | --- |
-| write-guard hook (Claude Code) | `.claude/hooks/treewarden-guard.mjs`, `.claude/settings.json` | PreToolUse (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`) with `onFailure: "block"` (needs Claude Code v2.1.295+) denies unlisted/denied paths, protected generated files, and forbidden cross-module relative imports in written content |
+| write-guard hook (Claude Code) | `.claude/hooks/treewarden-guard.mjs`, `.claude/settings.json` | PreToolUse (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`) with `onFailure: "block"` (needs Claude Code v2.1.295+) denies unlisted/denied paths, protected generated files, and forbidden cross-module imports (relative or via `modules.aliases`) in written content |
 | write-guard hook (Cursor) | `.cursor/hooks/treewarden-guard.mjs`, `.cursor/hooks.json` | `preToolUse` with `failClosed: true`, matcher `^(Write|Edit)$`, timeout 10s, returns `{ permission: "deny", user_message, agent_message }` |
-| CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet |
+| CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet; action SHAs pinned via `integrations.ci.actionPins` |
 | AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, and how to verify |
-| dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module relative imports at dependency-graph level |
+| dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module imports (relative and via `modules.aliases`) at dependency-graph level |
 
 The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), canonicalizes with `realpathSync.native` (blocking `..`/symlink escapes out of the repo), reads `content`, `new_string`, `new_source` and `edits[].new_string`, ignores non-file tools (`Bash`, Shell, etc.) and fails closed with exit code 2 on malformed stdin. It checks protection before ignore and applies layout exceptions without disabling module isolation.
 

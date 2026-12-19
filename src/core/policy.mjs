@@ -241,6 +241,86 @@ function rejectUnknownKeys(obj, allowed, label) {
   }
 }
 
+function normalizeAliasKey(value, label) {
+  if (typeof value !== 'string') {
+    throw new Error(`treewarden.json: ${label} keys must be non-empty strings`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`treewarden.json: ${label} keys must be non-empty strings`);
+  }
+  const key = trimmed.replace(/\/+$/, '');
+  if (!key) {
+    throw new Error(`treewarden.json: ${label} keys must be non-empty strings`);
+  }
+  return key;
+}
+
+function normalizeAliases(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`treewarden.json: ${label} must be an object`);
+  }
+  const out = {};
+  const seen = new Set();
+  for (const rawKey of Object.keys(value)) {
+    const key = normalizeAliasKey(rawKey, label);
+    if (seen.has(key)) {
+      throw new Error(`treewarden.json: ${label} contains duplicate alias "${key}"`);
+    }
+    seen.add(key);
+    out[key] = normalizeRelativePath(value[rawKey], `${label}.${rawKey}`);
+  }
+  // Deterministic order: sorted by key.
+  const sorted = {};
+  for (const key of Object.keys(out).sort()) sorted[key] = out[key];
+  return sorted;
+}
+
+function assertSha(value, label) {
+  if (typeof value !== 'string' || !/^[0-9a-fA-F]{40}$/.test(value.trim())) {
+    throw new Error(`treewarden.json: ${label} must be a 40-character hex commit SHA`);
+  }
+  return value.trim();
+}
+
+function normalizeActionPins(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`treewarden.json: ${label} must be an object`);
+  }
+  const out = {};
+  for (const rawKey of Object.keys(value)) {
+    if (typeof rawKey !== 'string' || !rawKey.trim()) {
+      throw new Error(`treewarden.json: ${label} keys must be non-empty strings`);
+    }
+    const key = rawKey.trim();
+    if (Object.prototype.hasOwnProperty.call(out, key)) {
+      throw new Error(`treewarden.json: ${label} contains duplicate action "${key}"`);
+    }
+    out[key] = assertSha(value[rawKey], `${label}.${rawKey}`);
+  }
+  const sorted = {};
+  for (const key of Object.keys(out).sort()) sorted[key] = out[key];
+  return sorted;
+}
+
+function normalizeCi(value) {
+  if (value === undefined) {
+    return { enabled: true, actionPins: {} };
+  }
+  if (typeof value === 'boolean') {
+    return { enabled: value, actionPins: {} };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('treewarden.json: integrations.ci must be a boolean or an object');
+  }
+  rejectUnknownKeys(value, ['enabled', 'actionPins'], 'integrations.ci');
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean') {
+    throw new Error('treewarden.json: integrations.ci.enabled must be a boolean');
+  }
+  const actionPins = value.actionPins === undefined ? {} : normalizeActionPins(value.actionPins, 'integrations.ci.actionPins');
+  return { enabled: value.enabled !== false, actionPins };
+}
+
 function normalizeRelativePath(value, label) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error(`treewarden.json: ${label} must be a non-empty string`);
@@ -328,7 +408,7 @@ export function normalizePolicy(raw, ctx = {}) {
 
   if (raw.modules !== undefined) {
     assertObject(raw.modules, 'modules');
-    rejectUnknownKeys(raw.modules, ['root', 'isolated'], 'modules');
+    rejectUnknownKeys(raw.modules, ['root', 'isolated', 'aliases'], 'modules');
     if (raw.modules.isolated !== undefined && typeof raw.modules.isolated !== 'boolean') {
       throw new Error('treewarden.json: modules.isolated must be a boolean');
     }
@@ -336,6 +416,7 @@ export function normalizePolicy(raw, ctx = {}) {
   const modules = { ...preset.modules, ...(raw.modules || {}) };
   modules.root = normalizeRelativePath(modules.root, 'modules.root');
   modules.isolated = modules.isolated !== false;
+  modules.aliases = normalizeAliases(raw.modules?.aliases ?? {}, 'modules.aliases');
 
   if (raw.guard !== undefined) {
     assertObject(raw.guard, 'guard');
@@ -385,16 +466,18 @@ export function normalizePolicy(raw, ctx = {}) {
   if (raw.integrations !== undefined) {
     assertObject(raw.integrations, 'integrations');
     rejectUnknownKeys(raw.integrations, ['agentsMd', 'ci', 'dependencyCruiser'], 'integrations');
-    for (const key of ['agentsMd', 'ci', 'dependencyCruiser']) {
+    for (const key of ['agentsMd', 'dependencyCruiser']) {
       if (raw.integrations[key] !== undefined && typeof raw.integrations[key] !== 'boolean') {
         throw new Error(`treewarden.json: integrations.${key} must be a boolean`);
       }
     }
   }
   const integ = raw.integrations || {};
+  const ci = normalizeCi(integ.ci);
   const integrations = {
     agentsMd: integ.agentsMd !== false,
-    ci: integ.ci !== false,
+    ci: ci.enabled,
+    ciActionPins: ci.actionPins,
     dependencyCruiser: integ.dependencyCruiser === true,
   };
 

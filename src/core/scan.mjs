@@ -68,11 +68,49 @@ export function layoutViolations(root, policy, files = listFiles(root)) {
 
 const IMPORT_SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
 
-// Path-based module isolation for JS/TS relative imports under modules.root.
+function normalizePosixPath(p) {
+  const parts = [];
+  for (const seg of p.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (parts.length) parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  return parts.join('/');
+}
+
+// Resolves an import specifier (relative or through modules.aliases) to a repo-relative path,
+// or null when the specifier does not map to a repo path.
+export function resolveSpec(spec, fromFile, aliases, modulesRoot) {
+  if (typeof spec !== 'string' || !spec) return null;
+  if (spec.startsWith('.')) {
+    const target = normalizePosixPath(toPosix(dirname(fromFile)) + '/' + spec);
+    if (modulesRoot && !target.startsWith(modulesRoot + '/')) return null;
+    return target;
+  }
+  if (aliases && typeof aliases === 'object') {
+    const keys = Object.keys(aliases)
+      .map((k) => k.replace(/\/+$/, ''))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+    for (const key of keys) {
+      if (spec === key || spec.startsWith(key + '/')) {
+        const suffix = spec.slice(key.length);
+        return normalizePosixPath(String(aliases[key]) + suffix);
+      }
+    }
+  }
+  return null;
+}
+
+// Path-based module isolation for JS/TS imports under modules.root (relative and alias-resolved).
 export function boundaryViolations(root, policy, files = listFiles(root)) {
   if (!policy.modules.isolated) return [];
   const modulesRoot = policy.modules.root;
   const prefix = modulesRoot + '/';
+  const aliases = policy.modules.aliases || {};
   const ignore = compileGlobs(policy.layout.ignore);
   const violations = [];
   for (const file of files) {
@@ -93,9 +131,8 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
     let m;
     while ((m = IMPORT_SPEC_RE.exec(src))) {
       const spec = m[1];
-      if (!spec.startsWith('.')) continue;
-      const target = toPosix(join(dirname(file), spec));
-      if (!target.startsWith(prefix)) continue;
+      const target = resolveSpec(spec, file, aliases, modulesRoot);
+      if (!target || !target.startsWith(prefix)) continue;
       const targetTail = target.slice(prefix.length).split('/')[0];
       if (targetTail && targetTail !== moduleName) {
         const line = src.slice(0, m.index).split('\n').length;

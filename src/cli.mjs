@@ -106,7 +106,11 @@ function init(root, flags, log) {
     guard: policy.guard,
     exceptions: [],
     ratchet: policy.ratchet,
-    integrations: policy.integrations,
+    integrations: {
+      agentsMd: policy.integrations.agentsMd,
+      ci: policy.integrations.ci,
+      dependencyCruiser: policy.integrations.dependencyCruiser,
+    },
   };
   writeIfChanged(file, JSON.stringify(doc, null, 2) + '\n');
   const changed = sync(root, policy);

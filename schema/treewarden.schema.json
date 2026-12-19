@@ -33,7 +33,12 @@
       "additionalProperties": false,
       "properties": {
         "root": { "type": "string", "minLength": 1 },
-        "isolated": { "type": "boolean" }
+        "isolated": { "type": "boolean" },
+        "aliases": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "Import alias prefix to repo-relative directory, e.g. {\"@modules\":\"src/modules\"}."
+        }
       }
     },
     "guard": {
@@ -70,7 +75,22 @@
       "additionalProperties": false,
       "properties": {
         "agentsMd": { "type": "boolean" },
-        "ci": { "type": "boolean" },
+        "ci": {
+          "oneOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "actionPins": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string", "pattern": "^[0-9a-fA-F]{40}$" }
+                }
+              }
+            }
+          ]
+        },
         "dependencyCruiser": { "type": "boolean" }
       }
     }

@@ -204,6 +204,27 @@ function isExcepted(rel, rule) {
     (e) => (e.rule === 'all' || e.rule === rule) && globToRegex(e.path).test(rel)
   );
 }
+function normalizeImportPath(p) {
+  const parts = [];
+  for (const seg of p.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join('/');
+}
+function resolveAliasTarget(spec) {
+  const aliases = POLICY.modules && POLICY.modules.aliases;
+  if (!aliases) return null;
+  const keys = Object.keys(aliases).toSorted((a, b) => b.length - a.length);
+  for (const key of keys) {
+    if (spec === key || spec.startsWith(key + '/')) {
+      const suffix = spec.slice(key.length);
+      return normalizeImportPath(String(aliases[key]) + suffix);
+    }
+  }
+  return null;
+}
 function crossModuleImport(rel, content) {
   if (!POLICY.modules || POLICY.modules.isolated === false) return null;
   const prefix = POLICY.modules.root + '/';
@@ -216,16 +237,14 @@ function crossModuleImport(rel, content) {
   let m;
   while ((m = re.exec(content))) {
     const spec = m[1];
-    if (!spec.startsWith('.')) continue;
-    const base = rel.slice(0, rel.lastIndexOf('/'));
-    const parts = base.split('/');
-    for (const seg of spec.split('/')) {
-      if (seg === '' || seg === '.') continue;
-      if (seg === '..') parts.pop();
-      else parts.push(seg);
+    let target = null;
+    if (spec.startsWith('.')) {
+      const base = rel.slice(0, rel.lastIndexOf('/'));
+      target = normalizeImportPath(base + '/' + spec);
+    } else {
+      target = resolveAliasTarget(spec);
     }
-    const target = parts.join('/');
-    if (!target.startsWith(prefix)) continue;
+    if (target === null || !target.startsWith(prefix)) continue;
     const to = target.slice(prefix.length).split('/')[0];
     if (to && to !== from) return { from, to, spec };
   }
