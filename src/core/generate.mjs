@@ -56,15 +56,17 @@ export function agentsMdBlock(policy) {
   for (const summary of ruleSummaries(policy.rules || [])) {
     lines.push(`- Rule ${summary}`);
   }
+  const hooksEnabled = policy.integrations.hooks !== false;
   const generated = [];
-  if (policy.agents.includes('claude')) generated.push('`.claude/**`');
-  if (policy.agents.includes('cursor')) generated.push('`.cursor/**`');
+  if (hooksEnabled && policy.agents.includes('claude')) generated.push('`.claude/**`');
+  if (hooksEnabled && policy.agents.includes('cursor')) generated.push('`.cursor/**`');
   if (policy.integrations.ci) generated.push('`.github/workflows/treewarden.yml`');
   if (policy.integrations.dependencyCruiser) generated.push('`.dependency-cruiser.cjs`');
   generated.push('this block');
   lines.push(
     `- Do not edit generated files (${generated.join(', ')}); change \`treewarden.json\` and run \`treewarden sync\`.`,
     '- Verify with `treewarden check`; fix layout violations by moving files, not by adding exceptions.',
+    ...(hooksEnabled ? [] : ['- Agent write-guard hooks are disabled (`integrations.hooks: false`); enforcement is via CI (`treewarden check`).']),
     GENERATED_FOOTER
   );
   return lines.join('\n');
@@ -235,16 +237,18 @@ export function expectedOutputs(root, policy) {
     });
   }
 
-  const guard = guardSource(policy, root);
-  for (const agent of policy.agents) {
-    if (agent === 'claude') {
-      push('.claude/hooks/treewarden-guard.mjs', () => guard);
-      const settingsFile = '.claude/settings.json';
-      push(settingsFile, () => upsertClaudeHook(readJsonFile(join(root, settingsFile), {})));
-    } else if (agent === 'cursor') {
-      push('.cursor/hooks/treewarden-guard.mjs', () => guard);
-      const hooksFile = '.cursor/hooks.json';
-      push(hooksFile, () => upsertCursorHook(readJsonFile(join(root, hooksFile), {})));
+  if (policy.integrations.hooks !== false) {
+    const guard = guardSource(policy, root);
+    for (const agent of policy.agents) {
+      if (agent === 'claude') {
+        push('.claude/hooks/treewarden-guard.mjs', () => guard);
+        const settingsFile = '.claude/settings.json';
+        push(settingsFile, () => upsertClaudeHook(readJsonFile(join(root, settingsFile), {})));
+      } else if (agent === 'cursor') {
+        push('.cursor/hooks/treewarden-guard.mjs', () => guard);
+        const hooksFile = '.cursor/hooks.json';
+        push(hooksFile, () => upsertCursorHook(readJsonFile(join(root, hooksFile), {})));
+      }
     }
   }
 
@@ -304,6 +308,7 @@ export function driftEntries(root, policy) {
 
 // Verifies the generated hook entries still carry the fail-closed safety fields.
 export function hookConfigIssues(root, policy) {
+  if (policy.integrations.hooks === false) return [];
   const issues = [];
   for (const agent of policy.agents) {
     if (agent === 'claude') {

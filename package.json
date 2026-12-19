@@ -1,7 +1,7 @@
 {
   "name": "treewarden",
   "version": "0.1.0",
-  "description": "One repo policy, every agent: layout guards, module boundaries, ratchet baselines and drift checks for AI coding agents at org scale",
+  "description": "Project-tree model checker and guardrails for AI coding agents: one repo policy for layout, module boundaries, path-based rules, ratchet baselines, drift checks and optional write-guard hooks",
   "type": "module",
   "bin": {
     "treewarden": "bin/treewarden.mjs"

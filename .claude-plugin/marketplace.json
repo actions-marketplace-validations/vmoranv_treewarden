@@ -3,12 +3,12 @@
   "owner": {
     "name": "vmoranv"
   },
-  "description": "Repo structure policy for AI coding agents — one treewarden.json generates hooks, CI, and drift-checked AGENTS.md.",
+  "description": "Project-tree model checker for AI coding agents — one treewarden.json generates optional hooks, CI, and drift-checked AGENTS.md.",
   "plugins": [
     {
       "name": "treewarden",
       "source": "./",
-      "description": "Setup and maintain repo structure guardrails for AI coding agents",
+      "description": "Setup and maintain project-tree model guardrails for AI coding agents",
       "category": "workflow",
       "tags": ["guardrails", "repo-structure", "policy-as-code"]
     }

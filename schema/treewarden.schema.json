@@ -144,7 +144,8 @@
             }
           ]
         },
-        "dependencyCruiser": { "type": "boolean" }
+        "dependencyCruiser": { "type": "boolean" },
+        "hooks": { "type": "boolean" }
       }
     }
   }

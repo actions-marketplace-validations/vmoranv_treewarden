@@ -775,3 +775,60 @@ test('AGENTS.md block summarizes configured rules', () => {
   const plain = expectedOutputs(root, noRules).find((o) => o.file === 'AGENTS.md').apply(root);
   assert.doesNotMatch(plain, /^- Rule /m);
 });
+
+test('integrations.hooks defaults true, validates boolean, and gates hook outputs', () => {
+  const base = { version: 1, preset: 'ts-lib', language: 'js', agents: ['claude', 'cursor'] };
+  assert.equal(normalizePolicy(base).integrations.hooks, true);
+  assert.equal(normalizePolicy({ ...base, integrations: { hooks: false } }).integrations.hooks, false);
+  assert.throws(() => normalizePolicy({ ...base, integrations: { hooks: 'no' } }), /integrations\.hooks must be a boolean/);
+  const off = normalizePolicy({ ...base, integrations: { hooks: false } });
+  const files = expectedOutputs(tmpRepo(), off).map((o) => o.file);
+  assert.equal(files.some((f) => f.startsWith('.claude/') || f.startsWith('.cursor/')), false);
+  assert.equal(files.includes('AGENTS.md'), true);
+  assert.equal(files.includes('.github/workflows/treewarden.yml'), true);
+  const enabled = normalizePolicy(base);
+  const on = expectedOutputs(tmpRepo(), enabled).map((o) => o.file);
+  assert.equal(on.includes('.claude/settings.json'), true);
+  assert.equal(on.includes('.cursor/hooks.json'), true);
+});
+
+test('init --no-hook writes integrations.hooks:false, skips hook files, and doctor passes without them', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a.js', '');
+  const res = cli(root, ['init', '--preset', 'ts-lib', '--language', 'js', '--agent', 'claude,cursor', '--no-hook']);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /hooks: disabled/);
+  const policy = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
+  assert.equal(policy.integrations.hooks, false);
+  assert.equal(existsSync(join(root, '.claude/settings.json')), false);
+  assert.equal(existsSync(join(root, '.claude/hooks/treewarden-guard.mjs')), false);
+  assert.equal(existsSync(join(root, '.cursor/hooks.json')), false);
+  assert.equal(existsSync(join(root, 'AGENTS.md')), true);
+  assert.equal(existsSync(join(root, '.github/workflows/treewarden.yml')), true);
+  const generatedLine = readFileSync(join(root, 'AGENTS.md'), 'utf8').split('\n').find((l) => l.includes('Do not edit generated files'));
+  assert.doesNotMatch(generatedLine, /\.claude\/\*\*/);
+  assert.doesNotMatch(generatedLine, /\.cursor\/\*\*/);
+  assert.match(readFileSync(join(root, 'AGENTS.md'), 'utf8'), /hooks are disabled/);
+
+  const doctor = cli(root, ['doctor']);
+  assert.equal(doctor.code, 0, doctor.out);
+  assert.doesNotMatch(doctor.out, /\.claude\/|\.cursor\/|treewarden-guard/);
+
+  // sync respects the policy and the check passes with no hook drift.
+  assert.equal(cli(root, ['sync']).code, 0);
+  assert.equal(existsSync(join(root, '.claude/settings.json')), false);
+  const check = cli(root, ['check']);
+  assert.equal(check.code, 0, check.out);
+});
+
+test('init with hooks enabled logs the explicit hook-install notice', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a.js', '');
+  const res = cli(root, ['init', '--preset', 'ts-lib', '--language', 'js', '--agent', 'claude']);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /hooks: enabled — writes \.claude\/settings\.json PreToolUse guard \(use --no-hook to skip\)/);
+  const policy = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
+  assert.equal(policy.integrations.hooks, true);
+});

@@ -1,6 +1,6 @@
 name: Treewarden Policy Guard
 author: vmoranv
-description: Check repository structure policy (layout, generated drift, module boundaries)
+description: Check a project-tree model policy (layout, generated drift, module boundaries, path-based rules, ratchet)
 inputs:
   args:
     description: treewarden command arguments

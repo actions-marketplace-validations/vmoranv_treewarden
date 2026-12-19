@@ -561,8 +561,8 @@ export function normalizePolicy(raw, ctx = {}) {
 
   if (raw.integrations !== undefined) {
     assertObject(raw.integrations, 'integrations');
-    rejectUnknownKeys(raw.integrations, ['agentsMd', 'ci', 'dependencyCruiser'], 'integrations');
-    for (const key of ['agentsMd', 'dependencyCruiser']) {
+    rejectUnknownKeys(raw.integrations, ['agentsMd', 'ci', 'dependencyCruiser', 'hooks'], 'integrations');
+    for (const key of ['agentsMd', 'dependencyCruiser', 'hooks']) {
       if (raw.integrations[key] !== undefined && typeof raw.integrations[key] !== 'boolean') {
         throw new Error(`treewarden.json: integrations.${key} must be a boolean`);
       }
@@ -575,6 +575,7 @@ export function normalizePolicy(raw, ctx = {}) {
     ci: ci.enabled,
     ciActionPins: ci.actionPins,
     dependencyCruiser: integ.dependencyCruiser === true,
+    hooks: integ.hooks !== false,
   };
 
   if (raw.description !== undefined && typeof raw.description !== 'string') {
