@@ -296,3 +296,65 @@ test('guard reads treewarden.json at runtime (policy edit without sync)', () => 
   assert.equal(after.code, 0, after.stderr);
   assert.equal(after.stdout, '');
 });
+
+test('guard enforces depth rules from treewarden.json rules', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.rules = [{ id: 'too-deep', type: 'depth', max: 3, scope: 'src/**' }];
+  writeFileSync(file, JSON.stringify(p, null, 2));
+  // no sync needed: guard reads runtime policy
+  const deep = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/a/b/c.js'), content: '' },
+  });
+  assert.equal(deep.code, 0, deep.stderr);
+  const deepOut = JSON.parse(deep.stdout);
+  assert.equal(deepOut.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(deepOut.hookSpecificOutput.permissionDecisionReason, /too-deep/);
+
+  const shallow = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/a/b.js'), content: '' },
+  });
+  assert.equal(shallow.code, 0, shallow.stderr);
+  assert.equal(shallow.stdout, '');
+});
+
+test('guard enforces layer-dependency rules including alias imports', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.modules.aliases = { '@ui': 'src/ui', '@domain': 'src/domain' };
+  p.rules = [
+    {
+      id: 'no-ui-depend-on-domain',
+      type: 'layer-dependency',
+      from: ['src/domain/**'],
+      forbid: ['src/ui/**'],
+    },
+  ];
+  writeFileSync(file, JSON.stringify(p, null, 2));
+
+  const alias = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: {
+      file_path: join(root, 'src/domain/a.js'),
+      content: 'import { Button } from "@ui/button";\n',
+    },
+  });
+  assert.equal(alias.code, 0, alias.stderr);
+  const aliasOut = JSON.parse(alias.stdout);
+  assert.equal(aliasOut.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(aliasOut.hookSpecificOutput.permissionDecisionReason, /no-ui-depend-on-domain/);
+
+  const allowed = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: {
+      file_path: join(root, 'src/domain/a.js'),
+      content: 'import { x } from "./b.js";\nimport { y } from "@domain/y";\n',
+    },
+  });
+  assert.equal(allowed.code, 0, allowed.stderr);
+  assert.equal(allowed.stdout, '');
+});

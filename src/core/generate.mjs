@@ -20,6 +20,25 @@ export function guardSource(policy, root) {
   return readFileSync(TEMPLATE_PATH, 'utf8');
 }
 
+export function ruleSummaries(rules = []) {
+  const out = [];
+  for (const rule of rules) {
+    if (rule.type === 'depth') {
+      out.push(`\`${rule.id}\`: max path depth ${rule.max} for \`${rule.scope}\``);
+    } else if (rule.type === 'layer-dependency') {
+      out.push(
+        `\`${rule.id}\`: forbid imports from \`${rule.from.join(', ')}\` to \`${rule.forbid.join(', ')}\``
+      );
+    } else if (rule.type === 'require-files') {
+      out.push(
+        `\`${rule.id}\`: require ${rule.require.map((r) => '`' + r + '`').join(', ')} in \`${rule.dirs}\`` +
+          (rule.exclude && rule.exclude.length ? ` (excluding \`${rule.exclude.join(', ')}\`)` : '')
+      );
+    }
+  }
+  return out;
+}
+
 export function agentsMdBlock(policy) {
   const lines = [
     GENERATED_HEADER,
@@ -33,6 +52,9 @@ export function agentsMdBlock(policy) {
   ];
   if (policy.modules.isolated) {
     lines.push(`- Modules under \`${policy.modules.root}/\` are isolated: no relative imports across modules.`);
+  }
+  for (const summary of ruleSummaries(policy.rules || [])) {
+    lines.push(`- Rule ${summary}`);
   }
   const generated = [];
   if (policy.agents.includes('claude')) generated.push('`.claude/**`');

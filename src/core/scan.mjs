@@ -149,6 +149,112 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
   return violations;
 }
 
+// Resolves an import specifier to a repo-relative path using aliases, or null for bare packages.
+function resolveRuleSpec(spec, fromFile, aliases) {
+  if (typeof spec !== 'string' || !spec) return null;
+  if (spec.startsWith('.')) {
+    const base = toPosix(dirname(fromFile));
+    return normalizePosixPath((base === '.' ? '' : base + '/') + spec);
+  }
+  if (aliases && typeof aliases === 'object') {
+    const keys = Object.keys(aliases)
+      .map((k) => k.replace(/\/+$/, ''))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+    for (const key of keys) {
+      if (spec === key || spec.startsWith(key + '/')) {
+        return normalizePosixPath(String(aliases[key]) + spec.slice(key.length));
+      }
+    }
+  }
+  return null;
+}
+
+// Scoped architecture rules: depth caps, layer-dependency import bans, and per-directory required files.
+export function ruleViolations(root, policy, files = listFiles(root)) {
+  const rules = policy.rules || [];
+  if (!rules.length) return [];
+  const violations = [];
+  const ignore = compileGlobs(policy.layout.ignore);
+  for (const rule of rules) {
+    const ruleId = `rules/${rule.id}`;
+    if (rule.type === 'depth') {
+      const scope = compileGlob(rule.scope);
+      for (const file of files) {
+        if (matchesAny(file, ignore) || !scope.test(file)) continue;
+        const depth = file.split('/').length;
+        if (depth > rule.max) {
+          violations.push({
+            rule: ruleId,
+            file,
+            detail: `path depth ${depth} exceeds max ${rule.max}`,
+          });
+        }
+      }
+    } else if (rule.type === 'layer-dependency') {
+      const from = compileGlobs(rule.from);
+      const forbid = compileGlobs(rule.forbid);
+      const aliases = policy.modules.aliases || {};
+      for (const file of files) {
+        if (!matchesAny(file, from)) continue;
+        if (!/\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i.test(file)) continue;
+        let src;
+        try {
+          src = readFileSync(join(root, file), 'utf8');
+        } catch {
+          continue;
+        }
+        IMPORT_SPEC_RE.lastIndex = 0;
+        let m;
+        while ((m = IMPORT_SPEC_RE.exec(src))) {
+          const spec = m[1] ?? m[2];
+          const target = resolveRuleSpec(spec, file, aliases);
+          if (!target) continue;
+          const forbidGlob = rule.forbid.find((g) => matchesAny(target, [compileGlob(g)]));
+          if (forbidGlob) {
+            const line = src.slice(0, m.index).split('\n').length;
+            violations.push({
+              rule: ruleId,
+              file,
+              line,
+              detail: `forbidden import "${spec}" from layer "${rule.from.join(', ')}" (matches ${forbidGlob})`,
+            });
+          }
+        }
+      }
+    } else if (rule.type === 'require-files') {
+      const dirsRe = compileGlob(rule.dirs);
+      const exclude = compileGlobs(rule.exclude || []);
+      const fileSet = new Set(files);
+      const dirs = new Set();
+      for (const file of files) {
+        let d = toPosix(dirname(file));
+        if (d === '.') continue;
+        while (d && d !== '.' && d !== '..') {
+          dirs.add(d);
+          const idx = d.lastIndexOf('/');
+          d = idx === -1 ? '' : d.slice(0, idx);
+        }
+      }
+      for (const dir of [...dirs].sort()) {
+        if (!dirsRe.test(dir) || matchesAny(dir, exclude)) continue;
+        for (const req of rule.require) {
+          const rel = `${dir}/${req}`;
+          const existsOnDisk = existsSync(join(root, rel));
+          if (!existsOnDisk && !fileSet.has(rel)) {
+            violations.push({
+              rule: ruleId,
+              file: rel,
+              detail: `required file "${req}" missing in ${dir}`,
+            });
+          }
+        }
+      }
+    }
+  }
+  return violations;
+}
+
 // Explains when module isolation is configured but cannot be enforced for the detected language.
 export function boundaryWarnings(policy) {
   if (!policy.modules.isolated) return [];

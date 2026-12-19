@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { detectAgents, detectLanguage, defaultPreset } from './core/detect.mjs';
-import { applyExceptions, boundaryViolations, boundaryWarnings, layoutViolations, listFiles } from './core/scan.mjs';
+import { applyExceptions, boundaryViolations, boundaryWarnings, layoutViolations, listFiles, ruleViolations } from './core/scan.mjs';
 import { normalizePolicy, loadPolicy, presetNames } from './core/policy.mjs';
 import { driftEntries, hookConfigIssues, sync } from './core/generate.mjs';
 import { loadBaseline, saveBaseline, splitByBaseline, violationKey } from './core/ratchet.mjs';
@@ -40,7 +40,11 @@ function parseArgs(argv) {
 
 function evaluate(root, policy, opts = {}) {
   const files = listFiles(root);
-  const raw = [...layoutViolations(root, policy, files), ...boundaryViolations(root, policy, files)];
+  const raw = [
+    ...layoutViolations(root, policy, files),
+    ...boundaryViolations(root, policy, files),
+    ...ruleViolations(root, policy, files),
+  ];
   const { kept, excepted } = applyExceptions(raw, policy);
   const drift = driftEntries(root, policy);
   let known = [];
@@ -284,7 +288,7 @@ export function run(argv, opts = {}) {
             '  init [--preset <name>] [--language <lang>] [--agent claude,cursor] [--force]',
             `      create treewarden.json and sync generated files (presets: ${presetNames().join(', ')})`,
             '  sync                 regenerate guard hooks, GitHub workflow, AGENTS.md block',
-            '  check [--verbose] [--audit]  drift + layout + module boundaries + ratchet; exit 1 on failure',
+            '  check [--verbose] [--audit]  drift + layout + module boundaries + rules + ratchet; exit 1 on failure',
             '  ratchet --update [--full]  freeze current violations (shrink-only when a baseline exists)',
             '  audit [dir] [--strict]  scan a directory tree for repo policies and report a pass table',
             '  doctor               verify policy file, guard scripts, hooks fail-closed config and baseline',

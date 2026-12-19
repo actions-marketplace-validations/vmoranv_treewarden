@@ -56,10 +56,58 @@
         "required": ["path", "reason", "owner"],
         "properties": {
           "path": { "type": "string", "minLength": 1 },
-          "rule": { "enum": ["layout", "modules", "all"] },
+          "rule": {
+            "description": "layout, modules, rules (all rule violations), rules/<id> (one rule), or all.",
+            "anyOf": [
+              { "enum": ["layout", "modules", "rules", "all"] },
+              { "type": "string", "pattern": "^rules/[^/]+$" }
+            ]
+          },
           "reason": { "type": "string", "minLength": 1 },
           "owner": { "type": "string", "minLength": 1 }
         }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "description": "Scoped architecture rules; violations are reported under rule id rules/<id>.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type", "max"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "type": { "const": "depth" },
+              "max": { "type": "integer", "minimum": 1 },
+              "scope": { "type": "string", "minLength": 1 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type", "from", "forbid"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "type": { "const": "layer-dependency" },
+              "from": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "forbid": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type", "dirs", "require"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "type": { "const": "require-files" },
+              "dirs": { "type": "string", "minLength": 1 },
+              "require": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        ]
       }
     },
     "ratchet": {

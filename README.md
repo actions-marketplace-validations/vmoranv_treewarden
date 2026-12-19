@@ -69,6 +69,11 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
     "ignore": ["node_modules/**", "dist/**"]
   },
   "modules": { "root": "src/modules", "isolated": true, "aliases": { "@modules": "src/modules" } },
+  "rules": [
+    { "id": "depth", "type": "depth", "max": 8, "scope": "src/**" },
+    { "id": "ui-no-data", "type": "layer-dependency", "from": ["src/ui/**"], "forbid": ["src/data/**"] },
+    { "id": "domain-files", "type": "require-files", "dirs": "src/server/domains/*", "require": ["manifest.ts", "definitions.ts"], "exclude": ["src/server/domains/shared"] }
+  ],
   "guard": { "protected": [".claude/**", ".treewarden/**"] },
   "exceptions": [
     { "path": "legacy.js", "rule": "layout", "reason": "frozen shim", "owner": "team-web" }
@@ -77,6 +82,17 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
   "integrations": { "agentsMd": true, "ci": true, "dependencyCruiser": true }
 }
 ```
+
+
+### `rules[]`
+
+Optional array of scoped architecture rules (default `[]`). Every rule needs a unique non-empty `id` (used in violations as `rules/<id>`) and a `type`:
+
+- `depth` — `{ "scope": "**", "max": 8 }`: scanned files matching `scope` may have at most `max` path segments (`file.split('/').length <= max`).
+- `layer-dependency` — `{ "from": ["src/ui/**"], "forbid": ["src/data/**"] }`: JS/TS files matching `from` may not import (static, `require`, or non-interpolating template literal) a repo-relative path matching `forbid`. Relative imports resolve against the importing file's directory; alias imports resolve through `modules.aliases`; the target file need not exist. Violations carry a `line`.
+- `require-files` — `{ "dirs": "src/server/domains/*", "require": ["manifest.ts", "definitions.ts"], "exclude": ["src/server/domains/shared"] }`: every scanned directory matching `dirs` and not `exclude` must contain each relative path in `require`.
+
+Exceptions may use `"rule": "rules"` (all rule violations) or `"rule": "rules/<id>"` (one rule). Rule violations are keyed by their `rules/<id>` prefix in the ratchet baseline, so legacy ones can be frozen and only new ones block. The write-guard enforces `depth` and `layer-dependency` (same exceptions apply); `require-files` is checked by `check`/CI only. The generated `AGENTS.md` block lists configured rules.
 
 Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character. `init` writes `$schema` pinned to the `v1` tag: `https://raw.githubusercontent.com/vmoranv/treewarden/v1/schema/treewarden.schema.json` — a prompt to accept upstream schema evolution inside major v1, not to edit it.
 
@@ -97,6 +113,7 @@ Validation is strict: `version: 1`, unknown top-level or nested keys, wrong type
 | CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet; action pins in `integrations.ci.actionPins` (version tags: floating `v1` auto-updates, exact `v1.0.9` refreshed with `treewarden update-actions`) |
 | AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, how to verify, and lists only the generated files applicable to the configured `agents` and `integrations` (`.claude/**` for `claude`, `.cursor/**` for `cursor`, `.github/workflows/treewarden.yml` for `ci`, `.dependency-cruiser.cjs` for `dependencyCruiser`, plus the `AGENTS.md` block itself) |
 | dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module imports (relative and via `modules.aliases`) at dependency-graph level |
+| architecture rules | write-guard + `check` | `rules[]` `depth` and `layer-dependency` are enforced by the guard; `require-files` by `check`/CI only; all frozen by ratchet |
 
 The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), canonicalizes with `realpathSync.native` (blocking `..`/symlink escapes out of the repo), reads `content`, `new_string`, `new_source` and `edits[].new_string`, ignores non-file tools (`Bash`, Shell, etc.) and fails closed with exit code 2 on malformed stdin. It checks protection before ignore and applies layout exceptions without disabling module isolation. A matched path is skipped when `layout.ignore` matches it or when the repo root's `.gitignore` ignores it; the guard reads `.gitignore` from the repo root at runtime, so editing it takes effect on the next tool call with no re-`sync`. `.gitignore` rules are evaluated in order with last match winning, `!` negation is supported (a later `!pattern` re-includes a path), leading `/` anchors to the root, trailing `/` matches a directory's contents, patterns without `/` match at any depth, and `**` works as above; a literal path entry also matches everything under it. Nested `.gitignore` files are not supported, and a missing root `.gitignore` means no gitignore exclusion.
 

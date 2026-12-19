@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { run } from '../src/cli.mjs';
 import { compileGlob } from '../src/core/util.mjs';
 import { normalizePolicy } from '../src/core/policy.mjs';
-import { boundaryViolations, layoutViolations } from '../src/core/scan.mjs';
+import { boundaryViolations, layoutViolations, ruleViolations } from '../src/core/scan.mjs';
 import { driftEntries, guardSource, expectedOutputs } from '../src/core/generate.mjs';
 import * as generate from '../src/core/generate.mjs';
 import { loadBaseline, saveBaseline } from '../src/core/ratchet.mjs';
@@ -550,4 +550,228 @@ test('AGENTS.md block lists only applicable generated files', () => {
   assert.match(claudeLine, /\.claude\/\*\*/);
   assert.doesNotMatch(claudeLine, /\.cursor\/\*\*/);
   assert.doesNotMatch(claudeLine, /\.dependency-cruiser\.cjs/);
+});
+
+test('rules policy validation rejects bad rule shapes, unknown keys and duplicate ids', () => {
+  const base = { version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] };
+  assert.throws(() => normalizePolicy({ ...base, rules: 'nope' }), /rules must be an array/);
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'x', type: 'bogus' }] }),
+    /rules\[0\]\.type must be one of/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'd', type: 'depth', max: 3, extra: true }] }),
+    /unknown key "rules\[0\]\.extra"/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'd', type: 'layer-dependency', from: ['a/**'], forbid: ['b/**'], scope: 'x' }] }),
+    /unknown key "rules\[0\]\.scope"/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'd', type: 'depth', max: 0 }] }),
+    /rules\[0\]\.max must be an integer >= 1/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'd', type: 'depth', max: 2.5 }] }),
+    /rules\[0\]\.max must be an integer >= 1/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'd', type: 'depth', max: 2, scope: '' }] }),
+    /scope must be a non-empty glob/
+  );
+  assert.throws(
+    () => normalizePolicy({
+      ...base,
+      rules: [
+        { id: 'dup', type: 'depth', max: 2 },
+        { id: 'dup', type: 'depth', max: 3 },
+      ],
+    }),
+    /duplicate rule id "dup"/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: 'x', type: 'require-files', dirs: 'src/**', require: [] }] }),
+    /require must be a non-empty array/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, rules: [{ id: '', type: 'depth', max: 2 }] }),
+    /rules\[0\]\.id must be a non-empty string/
+  );
+  assert.throws(
+    () => normalizePolicy({ ...base, exceptions: [{ path: 'a', rule: 'rules/', reason: 'r', owner: 'o' }] }),
+    /exceptions\[0\]\.rule must be/
+  );
+  const ok = normalizePolicy({
+    ...base,
+    rules: [
+      { id: 'depth', type: 'depth', max: 4 },
+      { id: 'layers', type: 'layer-dependency', from: ['src/ui/**'], forbid: ['src/db/**'] },
+      { id: 'contract', type: 'require-files', dirs: 'src/*', require: ['index.ts'], exclude: ['src/shared'] },
+    ],
+    exceptions: [
+      { path: 'src/ui/legacy/**', rule: 'rules/layers', reason: 'legacy', owner: 'team' },
+      { path: 'src/ui/all/**', rule: 'rules', reason: 'batch', owner: 'team' },
+    ],
+  });
+  assert.equal(ok.rules.length, 3);
+  assert.equal(ok.rules[0].scope, '**');
+  assert.deepEqual(ok.rules[2].exclude, ['src/shared']);
+});
+
+test('ruleViolations depth flags files deeper than max; passes within limit', () => {
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    rules: [{ id: 'shallow', type: 'depth', max: 2, scope: 'src/**' }],
+  });
+  const pass = ruleViolations('/repo', policy, ['src/a.js']);
+  assert.deepEqual(pass, []);
+  const fail = ruleViolations('/repo', policy, ['src/a/b.js', 'src/a/b/c.js', 'docs/a/b/c.js']);
+  assert.deepEqual(
+    fail.map((v) => [v.rule, v.file]),
+    [
+      ['rules/shallow', 'src/a/b.js'],
+      ['rules/shallow', 'src/a/b/c.js'],
+    ]
+  );
+  assert.equal(fail[0].detail, 'path depth 3 exceeds max 2');
+  assert.equal(fail[1].detail, 'path depth 4 exceeds max 2');
+});
+
+test('ruleViolations layer-dependency resolves alias and relative imports; forbids targets, allows others', () => {
+  const root = tmpRepo();
+  put(root, 'src/ui/button.ts', "import { db } from '@db/client';\nimport { rel } from '../db/query';\nimport { ok } from '@lib/util';\n");
+  put(root, 'src/db/query.ts', 'export const db = 1;\n');
+  put(root, 'src/db/client.ts', 'export const db = 2;\n');
+  put(root, 'src/lib/util.ts', 'export const ok = 1;\n');
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'ts',
+    agents: ['claude'],
+    modules: { aliases: { '@db': 'src/db', '@lib': 'src/lib' } },
+    rules: [{ id: 'ui-no-db', type: 'layer-dependency', from: ['src/ui/**'], forbid: ['src/db/**'] }],
+  });
+  const v = ruleViolations(root, policy, [
+    'src/ui/button.ts',
+    'src/db/query.ts',
+    'src/db/client.ts',
+    'src/lib/util.ts',
+  ]);
+  assert.deepEqual(
+    v.map((x) => [x.rule, x.file, x.line]),
+    [
+      ['rules/ui-no-db', 'src/ui/button.ts', 1],
+      ['rules/ui-no-db', 'src/ui/button.ts', 2],
+    ]
+  );
+  assert.match(v[0].detail, /@db\/client/);
+  assert.match(v[0].detail, /src\/db\/\*\*/);
+  assert.match(v[1].detail, /\.\.\/db\/query/);
+});
+
+test('ruleViolations require-files flags missing contracts and honors exclude', () => {
+  const root = tmpRepo();
+  put(root, 'src/domains/auth/index.ts', '');
+  put(root, 'src/domains/auth/manifest.ts', '');
+  put(root, 'src/domains/billing/index.ts', '');
+  put(root, 'src/domains/shared/a.ts', '');
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'ts',
+    agents: ['claude'],
+    rules: [
+      {
+        id: 'domain-contract',
+        type: 'require-files',
+        dirs: 'src/domains/*',
+        require: ['index.ts', 'manifest.ts'],
+        exclude: ['src/domains/shared'],
+      },
+    ],
+  });
+  const v = ruleViolations(root, policy, [
+    'src/domains/auth/index.ts',
+    'src/domains/auth/manifest.ts',
+    'src/domains/billing/index.ts',
+    'src/domains/shared/a.ts',
+  ]);
+  assert.equal(v.length, 1);
+  assert.equal(v[0].rule, 'rules/domain-contract');
+  assert.equal(v[0].file, 'src/domains/billing/manifest.ts');
+  assert.equal(v[0].detail, 'required file "manifest.ts" missing in src/domains/billing');
+});
+
+test('CLI check reports rules/<id> violations and ratchet freezes them', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a/b/c/deep.js', '');
+  put(root, 'src/ok.js', '');
+  assert.equal(cli(root, ['init', '--preset', 'ts-lib', '--language', 'auto', '--agent', 'claude']).code, 0);
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.rules = [{ id: 'depth-cap', type: 'depth', max: 3, scope: 'src/**' }];
+  writeFileSync(file, JSON.stringify(p, null, 2));
+  assert.equal(cli(root, ['sync']).code, 0);
+
+  let res = cli(root, ['check']);
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /\[rules\/depth-cap\] src\/a\/b\/c\/deep\.js — path depth 5 exceeds max 3/);
+
+  assert.equal(cli(root, ['ratchet', '--update']).code, 0);
+  const baseline = JSON.parse(readFileSync(join(root, '.treewarden/baseline.json'), 'utf8'));
+  assert.equal(
+    baseline.frozen.some((k) => k.startsWith('rules/depth-cap|src/a/b/c/deep.js|')),
+    true
+  );
+  res = cli(root, ['check']);
+  assert.equal(res.code, 0, res.out);
+
+  put(root, 'src/a/b/c/deeper/x.js', '');
+  res = cli(root, ['check']);
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /\[rules\/depth-cap\] src\/a\/b\/c\/deeper\/x\.js/);
+  assert.doesNotMatch(res.out, /src\/a\/b\/c\/deep\.js/);
+});
+
+test('rules exceptions exempt matching rule ids', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a/b/c/deep.js', '');
+  assert.equal(cli(root, ['init', '--preset', 'ts-lib', '--language', 'auto', '--agent', 'claude']).code, 0);
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.rules = [{ id: 'depth-cap', type: 'depth', max: 3, scope: 'src/**' }];
+  p.exceptions = [{ path: 'src/a/b/c/**', rule: 'rules/depth-cap', reason: 'legacy', owner: 'team' }];
+  writeFileSync(file, JSON.stringify(p, null, 2));
+  assert.equal(cli(root, ['sync']).code, 0);
+  const res = cli(root, ['check', '--audit']);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /src\/a\/b\/c\/deep\.js \| team \| legacy/);
+});
+
+test('AGENTS.md block summarizes configured rules', () => {
+  const root = tmpRepo();
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    rules: [
+      { id: 'shallow', type: 'depth', max: 8, scope: 'src/**' },
+      { id: 'ui-layering', type: 'layer-dependency', from: ['src/ui/**'], forbid: ['src/db/**'] },
+      { id: 'domain-contract', type: 'require-files', dirs: 'src/domains/*', require: ['manifest.ts', 'index.ts'], exclude: ['src/domains/shared'] },
+    ],
+  });
+  const block = expectedOutputs(root, policy).find((o) => o.file === 'AGENTS.md').apply(root);
+  assert.match(block, /- Rule `shallow`: max path depth 8 for `src\/\*\*`/);
+  assert.match(block, /- Rule `ui-layering`: forbid imports from `src\/ui\/\*\*` to `src\/db\/\*\*`/);
+  assert.match(block, /- Rule `domain-contract`: require `manifest\.ts`, `index\.ts` in `src\/domains\/\*` \(excluding `src\/domains\/shared`\)/);
+
+  const noRules = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
+  const plain = expectedOutputs(root, noRules).find((o) => o.file === 'AGENTS.md').apply(root);
+  assert.doesNotMatch(plain, /^- Rule /m);
 });
