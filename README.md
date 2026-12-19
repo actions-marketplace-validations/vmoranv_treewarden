@@ -22,10 +22,10 @@ node bin/treewarden.mjs check         # drift + layout + module boundaries + rat
 node bin/treewarden.mjs ratchet --update  # legacy repo: freeze current violations once
 ```
 
-Or through the published package / GitHub repo:
+Or directly from GitHub (no npm publish yet):
 
 ```bash
-npx treewarden init
+npx github:vmoranv/treewarden init
 ```
 
 ### Claude Code plugin
