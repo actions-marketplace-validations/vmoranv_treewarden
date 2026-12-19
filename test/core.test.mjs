@@ -176,6 +176,22 @@ test('ratchet --update is shrink-only once a baseline exists', () => {
   assert.equal(baseline2.frozen.some((k) => k.includes('stray-new.js')), true);
 });
 
+test('ratchet --update --full regenerates an old v1 baseline', () => {
+  const root = tmpRepo();
+  put(root, 'stray-legacy.js', '');
+  assert.equal(cli(root, ['init', '--preset', 'ts-lib', '--language', 'auto', '--agent', 'claude']).code, 0);
+  put(root, '.treewarden/baseline.json', JSON.stringify({ version: 1, frozen: [] }));
+  assert.equal(cli(root, ['check']).code, 2);
+  let res = cli(root, ['ratchet', '--update']);
+  assert.equal(res.code, 2);
+  res = cli(root, ['ratchet', '--update', '--full']);
+  assert.equal(res.code, 0, res.out);
+  const baseline = JSON.parse(readFileSync(join(root, '.treewarden/baseline.json'), 'utf8'));
+  assert.equal(baseline.version, 2);
+  assert.equal(baseline.frozen.some((k) => k.includes('stray-legacy.js')), true);
+  assert.equal(cli(root, ['check']).code, 0);
+});
+
 test('doctor flags missing guard script and drift on hook metadata', () => {
   const root = tmpRepo();
   put(root, 'package.json', '{}');

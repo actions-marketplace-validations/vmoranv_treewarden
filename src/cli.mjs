@@ -38,14 +38,14 @@ function parseArgs(argv) {
   return { positional, flags };
 }
 
-function evaluate(root, policy) {
+function evaluate(root, policy, opts = {}) {
   const files = listFiles(root);
   const raw = [...layoutViolations(root, policy, files), ...boundaryViolations(root, policy, files)];
   const { kept, excepted } = applyExceptions(raw, policy);
   const drift = driftEntries(root, policy);
   let known = [];
   let fresh = kept;
-  if (policy.ratchet.enabled) {
+  if (policy.ratchet.enabled && !opts.skipBaseline) {
     const frozen = loadBaseline(root, policy);
     ({ known, fresh } = splitByBaseline(kept, frozen));
   }
@@ -198,11 +198,13 @@ export function run(argv, opts = {}) {
           throw new Error('usage: treewarden ratchet --update  (freezes current violations in the baseline)');
         }
         const policy = loadPolicy(root);
-        const res = evaluate(root, policy);
+        const full = flags.full === true;
+        // --full regenerates from scratch, so an old/invalid baseline (e.g. format v1) must not block it.
+        const res = evaluate(root, policy, { skipBaseline: full });
         const baselinePath = resolve(root, policy.ratchet.baseline);
         const hasBaseline = existsSync(baselinePath);
         let toFreeze = res.all;
-        if (hasBaseline && flags.full !== true) {
+        if (hasBaseline && !full) {
           const previous = loadBaseline(root, policy);
           // shrink-only by default: a new violation must not be laundered into an existing baseline.
           toFreeze = res.all.filter((v) => previous.has(violationKey(v)));
@@ -210,7 +212,7 @@ export function run(argv, opts = {}) {
         const count = saveBaseline(root, policy, toFreeze);
         log(
           `ratchet: froze ${count} violation(s) in ${policy.ratchet.baseline}` +
-            (hasBaseline && flags.full !== true ? ` (shrink-only: ${res.all.length - toFreeze.length} new violation(s) not frozen; use --full to include)` : '')
+            (hasBaseline && !full ? ` (shrink-only: ${res.all.length - toFreeze.length} new violation(s) not frozen; use --full to include)` : '')
         );
         return 0;
       }
