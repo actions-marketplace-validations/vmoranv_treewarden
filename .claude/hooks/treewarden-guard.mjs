@@ -5,7 +5,7 @@ import { realpathSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const POLICY = {"layout":{"allow":[".gitignore",".gitattributes",".editorconfig","README.md","LICENSE","CHANGELOG.md","CONTRIBUTING.md","SECURITY.md","AGENTS.md","treewarden.json",".dependency-cruiser.cjs",".github/**",".treewarden/**",".claude/**",".cursor/**",".claude-plugin/**","src/**","test/**","tests/**","docs/**","scripts/**","skill/**","hooks/**","bin/**","schema/**","package.json","package-lock.json","pnpm-lock.yaml","yarn.lock","tsconfig*.json","eslint.config.*",".eslintrc*",".prettierrc*","prettier.config.*","vitest.config.*","jest.config.*","tsup.config.*","vite.config.*","rollup.config.*","webpack.config.*",".npmrc",".nvmrc",".env.example","action.yml","action.mjs"],"deny":[],"ignore":[".git/**","node_modules/**","dist/**","build/**","coverage/**","vendor/**",".nx/**"]},"modules":{"root":"src/modules","isolated":false,"aliases":{}},"guard":{"protected":[".treewarden/**",".claude/hooks/treewarden-guard.mjs",".claude/settings.json",".cursor/hooks/treewarden-guard.mjs",".cursor/hooks.json",".github/workflows/treewarden.yml",".dependency-cruiser.cjs"]},"exceptions":[],"ratchet":{"enabled":true,"baseline":".treewarden/baseline.json"}};
+const POLICY = {"layout":{"allow":[".gitignore",".gitattributes",".editorconfig","README.md","LICENSE","CHANGELOG.md","CONTRIBUTING.md","SECURITY.md","AGENTS.md","treewarden.json",".dependency-cruiser.cjs",".github/**",".treewarden/**",".claude/**",".cursor/**",".claude-plugin/**","src/**","test/**","tests/**","docs/**","scripts/**","skill/**","hooks/**","bin/**","schema/**","package.json","package-lock.json","pnpm-lock.yaml","yarn.lock","tsconfig*.json","eslint.config.*",".eslintrc*",".prettierrc*","prettier.config.*","vitest.config.*","jest.config.*","tsup.config.*","vite.config.*","rollup.config.*","webpack.config.*",".npmrc",".nvmrc",".env.example","action.yml","action.mjs"],"deny":[],"ignore":[".git/**","node_modules/**","dist/**","build/**","coverage/**","vendor/**",".nx/**"]},"modules":{"root":"src/modules","isolated":false,"aliases":{}},"guard":{"protected":[".treewarden/**",".claude/hooks/treewarden-guard.mjs",".claude/settings.json",".cursor/hooks/treewarden-guard.mjs",".cursor/hooks.json",".github/workflows/treewarden.yml",".dependency-cruiser.cjs"]},"exceptions":[],"ratchet":{"enabled":true,"baseline":".treewarden/baseline.json"},"gitignore":["node_modules/**","**/node_modules/**",".DS_Store","**/.DS_Store","*.log","**/*.log"]};
 const AGENT = process.argv.includes('--agent=cursor') ? 'cursor' : 'claude';
 const regexCache = new Map();
 
@@ -194,7 +194,7 @@ function matchesAny(rel, globs) {
   return (globs || []).some((g) => globToRegex(g).test(rel));
 }
 function isIgnored(rel) {
-  return matchesAny(rel, POLICY.layout.ignore);
+  return matchesAny(rel, POLICY.layout.ignore) || matchesAny(rel, POLICY.gitignore || []);
 }
 function isProtected(rel) {
   return matchesAny(rel, POLICY.guard.protected);
@@ -233,10 +233,10 @@ function crossModuleImport(rel, content) {
   const slash = tail.indexOf('/');
   if (slash <= 0) return null;
   const from = tail.slice(0, slash);
-  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
+  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(?:['"]([^'"]+)['"]|`([^`$\\]+)`)/g;
   let m;
   while ((m = re.exec(content))) {
-    const spec = m[1];
+    const spec = m[1] ?? m[2];
     let target = null;
     if (spec.startsWith('.')) {
       const base = rel.slice(0, rel.lastIndexOf('/'));

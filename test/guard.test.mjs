@@ -223,3 +223,46 @@ test('guard denies cross-module imports through modules.aliases', () => {
   out = JSON.parse(relative.stdout);
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
 });
+
+test('guard honors .gitignore snapshot embedded at sync time', () => {
+  const root = setupRepo('claude');
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\n# comment\nlogs/\n*.tmp\nsecret.txt\n!keep.tmp\n');
+  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
+  for (const rel of ['logs/x.txt', 'src/a.tmp', 'secret.txt']) {
+    const r = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, rel), content: '' } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, '', `${rel} should be ignored by .gitignore`);
+  }
+  // policy.layout.ignore still works
+  const p = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
+  p.layout.ignore = [...(p.layout.ignore || []), 'generated/**'];
+  writeFileSync(join(root, 'treewarden.json'), JSON.stringify(p));
+  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
+  const ig = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, 'generated/a.js'), content: '' } });
+  assert.equal(ig.code, 0, ig.stderr);
+  assert.equal(ig.stdout, '');
+  // not ignored, allowed layout -> allow
+  const ok = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, 'src/new.js'), content: '' } });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(ok.stdout, '');
+  // tracked/unignored stray still denied
+  const deny = runGuard(root, 'claude', { tool_name: 'Write', tool_input: { file_path: join(root, 'stray.js'), content: '' } });
+  assert.equal(JSON.parse(deny.stdout).hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('guard denies cross-module import via static template literal specifier', () => {
+  const root = setupRepo('claude');
+  const p = JSON.parse(readFileSync(join(root, 'treewarden.json'), 'utf8'));
+  p.modules.isolated = true;
+  p.modules.aliases = { '@modules': 'src/modules' };
+  writeFileSync(join(root, 'treewarden.json'), JSON.stringify(p));
+  assert.equal(run(['sync'], { cwd: root, log: () => {} }), 0);
+  const r = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/modules/a/x.js'), content: 'const m = await import(`@modules/b/x`);\n' },
+  });
+  assert.equal(r.code, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /must not import each other/);
+});

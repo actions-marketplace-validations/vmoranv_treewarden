@@ -194,7 +194,7 @@ function matchesAny(rel, globs) {
   return (globs || []).some((g) => globToRegex(g).test(rel));
 }
 function isIgnored(rel) {
-  return matchesAny(rel, POLICY.layout.ignore);
+  return matchesAny(rel, POLICY.layout.ignore) || matchesAny(rel, POLICY.gitignore || []);
 }
 function isProtected(rel) {
   return matchesAny(rel, POLICY.guard.protected);
@@ -233,10 +233,10 @@ function crossModuleImport(rel, content) {
   const slash = tail.indexOf('/');
   if (slash <= 0) return null;
   const from = tail.slice(0, slash);
-  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
+  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(?:['"]([^'"]+)['"]|`([^`$\\]+)`)/g;
   let m;
   while ((m = re.exec(content))) {
-    const spec = m[1];
+    const spec = m[1] ?? m[2];
     let target = null;
     if (spec.startsWith('.')) {
       const base = rel.slice(0, rel.lastIndexOf('/'));

@@ -290,17 +290,39 @@ test('audit scans nested repos and reports pass table; doctor reports missing fi
   assert.match(res.out, /repo-b — new=0 frozen=1/);
 });
 
-test('doctor flags a missing baseline when ratchet is enabled', () => {
+test('doctor treats an absent baseline as ok on a clean repo and warns when violations exist', () => {
   const root = tmpRepo();
   put(root, 'package.json', '{}');
   put(root, 'src/a.js', '');
   assert.equal(cli(root, ['init']).code, 0);
   let res = cli(root, ['doctor']);
-  assert.equal(res.code, 1);
-  assert.match(res.out, /MISS \.treewarden\/baseline\.json/);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /ok\s+\.treewarden\/baseline\.json \(not created; no violations\)/);
+  assert.doesNotMatch(res.out, /MISS \.treewarden\/baseline\.json/);
+  put(root, 'stray.js', '');
+  res = cli(root, ['doctor']);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /warn \.treewarden\/baseline\.json \(not created; 1 violations — run treewarden ratchet --update\)/);
   assert.equal(cli(root, ['ratchet', '--update']).code, 0);
   res = cli(root, ['doctor']);
   assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /^ok\s+\.treewarden\/baseline\.json$/m);
+  assert.doesNotMatch(res.out, /not created|MISS/);
+});
+
+test('doctor MISSes an existing but invalid baseline', () => {
+  const root = tmpRepo();
+  put(root, 'package.json', '{}');
+  put(root, 'src/a.js', '');
+  assert.equal(cli(root, ['init']).code, 0);
+  put(root, '.treewarden/baseline.json', '{ not json');
+  let res = cli(root, ['doctor']);
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /MISS invalid baseline \.treewarden\/baseline\.json/);
+  put(root, '.treewarden/baseline.json', JSON.stringify({ version: 1, frozen: [42] }));
+  res = cli(root, ['doctor']);
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /MISS invalid baseline \.treewarden\/baseline\.json/);
 });
 
 test('unknown command exits 2 with an error message', () => {
@@ -398,4 +420,46 @@ test('workflow generation pins action SHAs from integrations.ci.actionPins and h
   const plainYaml = expectedOutputs(root, plain).find((o) => o.file === '.github/workflows/treewarden.yml').apply(root);
   assert.match(plainYaml, /uses: actions\/checkout@v5/);
   assert.match(plainYaml, /uses: vmoranv\/treewarden@v1/);
+});
+
+test('boundary scanner flags cross-module imports through static template literals', () => {
+  const root = tmpRepo();
+  put(root, 'src/modules/auth/a.js', 'const b = await import(`@modules/billing/b.js`);\n');
+  put(root, 'src/modules/billing/b.js', 'const a = await import(`@modules/auth/a.js`);\n');
+  put(root, 'src/modules/auth/dyn.js', 'const x = await import(`./${name}.js`);\n');
+  put(root, 'src/modules/auth/same.js', 'const y = await import(`@modules/auth/util.js`);\n');
+  const policy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    modules: { root: 'src/modules', isolated: true, aliases: { '@modules': 'src/modules' } },
+  });
+  const v = boundaryViolations(root, policy, [
+    'src/modules/auth/a.js',
+    'src/modules/billing/b.js',
+    'src/modules/auth/dyn.js',
+    'src/modules/auth/same.js',
+  ]);
+  assert.deepEqual(
+    v.map((x) => [x.rule, x.file]),
+    [
+      ['modules/cross-module', 'src/modules/auth/a.js'],
+      ['modules/cross-module', 'src/modules/billing/b.js'],
+    ]
+  );
+});
+
+test('guardSource embeds root .gitignore patterns and defaults to none without root', () => {
+  const root = tmpRepo();
+  put(root, '.gitignore', '# c\n\nlogs/\n*.tmp\nsecret.txt\n/root.txt\n!keep.tmp\n');
+  const policy = normalizePolicy({ version: 1, preset: 'ts-lib', language: 'js', agents: ['claude'] });
+  const src = guardSource(policy, root);
+  for (const g of ['logs/**', '**/logs/**', '*.tmp', '**/*.tmp', 'secret.txt', '**/secret.txt', 'root.txt']) {
+    assert.equal(src.includes(JSON.stringify(g)), true, `expected ${g}`);
+  }
+  assert.equal(src.includes('keep.tmp'), false, 'negation lines are skipped');
+  assert.equal(src.includes('comment'), false);
+  const bare = guardSource(policy);
+  assert.match(bare, /"gitignore":\[\]/);
 });

@@ -228,13 +228,33 @@ export function run(argv, opts = {}) {
           ]),
           ...guardFiles.map((f) => [f, existsSync(join(root, f))]),
           ...(policy.integrations.ci ? [['.github/workflows/treewarden.yml', existsSync(join(root, '.github/workflows/treewarden.yml'))]] : []),
-          [policy.ratchet.baseline, !policy.ratchet.enabled || existsSync(resolve(root, policy.ratchet.baseline))],
         ];
         for (const [label, ok] of checks) log(`${ok ? 'ok  ' : 'MISS'} ${label}`);
+        let baselineOk = true;
+        if (policy.ratchet.enabled) {
+          const baselinePath = policy.ratchet.baseline;
+          if (existsSync(resolve(root, baselinePath))) {
+            try {
+              loadBaseline(root, policy);
+              log(`ok   ${baselinePath}`);
+            } catch (err) {
+              baselineOk = false;
+              log(`MISS ${err.message}`);
+            }
+          } else {
+            // No baseline yet: only flag it when there is something that would need freezing.
+            const res = evaluate(root, policy);
+            if (res.all.length === 0) {
+              log(`ok   ${baselinePath} (not created; no violations)`);
+            } else {
+              log(`warn ${baselinePath} (not created; ${res.all.length} violations — run treewarden ratchet --update)`);
+            }
+          }
+        }
         const hookIssues = hookConfigIssues(root, policy);
         for (const issue of hookIssues) log(`MISS ${issue}`);
         for (const warning of boundaryWarnings(policy)) log(`warn ${warning}`);
-        return checks.every(([, ok]) => ok) && !hookIssues.length ? 0 : 1;
+        return checks.every(([, ok]) => ok) && baselineOk && !hookIssues.length ? 0 : 1;
       }
       case 'help':
       case '--help':

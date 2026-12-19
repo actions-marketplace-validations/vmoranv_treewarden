@@ -15,7 +15,44 @@ const CURSOR_HOOK_COMMAND = 'node .cursor/hooks/treewarden-guard.mjs --agent=cur
 const CURSOR_HOOK_MATCHER = '^(Write|Edit)$';
 const CURSOR_HOOK_TIMEOUT = 10;
 
-export function guardSource(policy) {
+// Snapshot of root `.gitignore` for the standalone guard. Supports simple patterns
+// (`*.ext`, `dir/`, `path/prefix`, `**`); negation (`!`) and nested `.gitignore` files are ignored.
+export function gitignoreGlobs(root) {
+  if (!root) return [];
+  const file = join(root, '.gitignore');
+  if (!existsSync(file)) return [];
+  const out = [];
+  for (const rawLine of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    let line = rawLine.trim().replace(/\\/g, '/');
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('!')) continue; // negation unsupported in guard snapshot
+    if (line === '/' || line === './') continue;
+    if (line.startsWith('/') || line.startsWith('./')) {
+      // anchored to repo root (globToRegex matches repo-relative paths without a leading slash)
+      line = line.replace(/^[./]+/, '');
+      if (!line) continue;
+      if (line.endsWith('/')) {
+        out.push(`${line.replace(/\/+$/, '')}/**`);
+      } else {
+        out.push(line);
+        if (!line.includes('*')) out.push(`${line}/**`);
+      }
+      continue;
+    }
+    if (line.endsWith('/')) {
+      const dir = line.replace(/\/+$/, '');
+      out.push(`${dir}/**`, `**/${dir}/**`);
+    } else if (line.includes('/')) {
+      out.push(line);
+    } else {
+      // gitignore patterns without a slash match at any depth
+      out.push(line, `**/${line}`);
+    }
+  }
+  return out;
+}
+
+export function guardSource(policy, root) {
   const template = readFileSync(TEMPLATE_PATH, 'utf8');
   const embedded = JSON.stringify({
     layout: policy.layout,
@@ -23,6 +60,7 @@ export function guardSource(policy) {
     guard: policy.guard,
     exceptions: policy.exceptions,
     ratchet: policy.ratchet,
+    gitignore: gitignoreGlobs(root),
   });
   const placeholder = '/*__TREEWARDEN_POLICY__*/ null';
   const at = template.indexOf(placeholder);
@@ -218,7 +256,7 @@ export function expectedOutputs(root, policy) {
     });
   }
 
-  const guard = guardSource(policy);
+  const guard = guardSource(policy, root);
   for (const agent of policy.agents) {
     if (agent === 'claude') {
       push('.claude/hooks/treewarden-guard.mjs', () => guard);

@@ -66,7 +66,8 @@ export function layoutViolations(root, policy, files = listFiles(root)) {
   return violations;
 }
 
-const IMPORT_SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
+// Static string specifiers plus template literals with no interpolation (import(`./x`)).
+const IMPORT_SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(?:['"]([^'"]+)['"]|`([^`$\\]+)`)/g;
 
 function normalizePosixPath(p) {
   const parts = [];
@@ -130,7 +131,7 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
     IMPORT_SPEC_RE.lastIndex = 0;
     let m;
     while ((m = IMPORT_SPEC_RE.exec(src))) {
-      const spec = m[1];
+      const spec = m[1] ?? m[2];
       const target = resolveSpec(spec, file, aliases, modulesRoot);
       if (!target || !target.startsWith(prefix)) continue;
       const targetTail = target.slice(prefix.length).split('/')[0];
