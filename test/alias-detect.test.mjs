@@ -63,3 +63,21 @@ test('explicit treewarden.json aliases override tsconfig', () => {
   const raw = JSON.parse('{"version":1,"preset":"ts-lib","agents":["claude"]}');
   assert.deepEqual(normalizePolicy(raw).modules.aliases, {});
 });
+
+test("detectAliases parses JSONC tsconfig with comments and trailing commas", () => {
+  const root = tempRepo();
+  writeFileSync(
+    join(root, "tsconfig.json"),
+    `{
+      // comment
+      "compilerOptions": {
+        /* block */
+        "paths": {
+          "@modules/*": ["./src/modules/*"],
+          "@utils/*": ["./src/utils/*"],
+        },
+      },
+    }`
+  );
+  assert.deepEqual(detectAliases(root), { "@modules": "src/modules", "@utils": "src/utils" });
+});

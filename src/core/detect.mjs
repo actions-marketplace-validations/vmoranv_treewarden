@@ -35,10 +35,49 @@ export function defaultPreset(language, root) {
   }
 }
 
+// tsconfig.json is JSONC: strip // and /* */ comments plus trailing commas before JSON.parse.
+function stripJsonc(text) {
+  let out = '';
+  let i = 0;
+  let inString = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        out += text[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
+}
+
 export function detectAliases(root) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8'));
+    raw = JSON.parse(stripJsonc(readFileSync(join(root, 'tsconfig.json'), 'utf8')));
   } catch {
     return {};
   }
