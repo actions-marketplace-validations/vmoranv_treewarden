@@ -283,6 +283,34 @@ function assertSha(value, label) {
   return value.trim();
 }
 
+function normalizeActionRef(value, label) {
+  if (typeof value !== 'string') {
+    throw new Error(`treewarden.json: ${label} must be a non-empty string`);
+  }
+  if (!value.trim()) {
+    throw new Error(`treewarden.json: ${label} must be a non-empty string`);
+  }
+  if (/\s/.test(value) || value.includes('#')) {
+    throw new Error(`treewarden.json: ${label} must not contain whitespace or "#"`);
+  }
+  return value;
+}
+
+function normalizeActionPin(value, label) {
+  if (typeof value === 'string') {
+    return { ref: null, sha: assertSha(value, label) };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`treewarden.json: ${label} must be a 40-character hex commit SHA or an object with "sha"`);
+  }
+  rejectUnknownKeys(value, ['ref', 'sha'], label);
+  const ref = value.ref === undefined || value.ref === null ? null : normalizeActionRef(value.ref, `${label}.ref`);
+  if (value.sha === undefined) {
+    throw new Error(`treewarden.json: ${label}.sha is required`);
+  }
+  return { ref, sha: assertSha(value.sha, `${label}.sha`) };
+}
+
 function normalizeActionPins(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`treewarden.json: ${label} must be an object`);
@@ -296,7 +324,7 @@ function normalizeActionPins(value, label) {
     if (Object.prototype.hasOwnProperty.call(out, key)) {
       throw new Error(`treewarden.json: ${label} contains duplicate action "${key}"`);
     }
-    out[key] = assertSha(value[rawKey], `${label}.${rawKey}`);
+    out[key] = normalizeActionPin(value[rawKey], `${label}.${rawKey}`);
   }
   const sorted = {};
   for (const key of Object.keys(out).sort()) sorted[key] = out[key];

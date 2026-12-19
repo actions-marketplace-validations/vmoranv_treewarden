@@ -420,6 +420,85 @@ test('workflow generation pins action SHAs from integrations.ci.actionPins and h
   const plainYaml = expectedOutputs(root, plain).find((o) => o.file === '.github/workflows/treewarden.yml').apply(root);
   assert.match(plainYaml, /uses: actions\/checkout@v5/);
   assert.match(plainYaml, /uses: vmoranv\/treewarden@v1/);
+  assert.doesNotMatch(plainYaml, /uses: .* # /);
+});
+
+test('actionPins normalize legacy string pins and ref+sha objects; workflow emits SHA with # ref comment', () => {
+  const sha = 'b'.repeat(40);
+  const legacy = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    integrations: { ci: { actionPins: { 'actions/checkout': sha } } },
+  });
+  assert.deepEqual(legacy.integrations.ciActionPins, { 'actions/checkout': { ref: null, sha } });
+  const legacyYaml = expectedOutputs(tmpRepo(), legacy).find((o) => o.file === '.github/workflows/treewarden.yml').apply(tmpRepo());
+  assert.match(legacyYaml, new RegExp(`uses: actions/checkout@${sha}\\n`));
+  assert.doesNotMatch(legacyYaml, /uses: .* # /);
+
+  const objectPins = normalizePolicy({
+    version: 1,
+    preset: 'ts-lib',
+    language: 'js',
+    agents: ['claude'],
+    integrations: {
+      ci: {
+        actionPins: {
+          'actions/checkout': { ref: 'v5', sha },
+          'vmoranv/treewarden': { ref: 'v1.0.2', sha },
+          'actions/setup-node': { sha },
+        },
+      },
+    },
+  });
+  assert.deepEqual(objectPins.integrations.ciActionPins, {
+    'actions/checkout': { ref: 'v5', sha },
+    'actions/setup-node': { ref: null, sha },
+    'vmoranv/treewarden': { ref: 'v1.0.2', sha },
+  });
+  const root = tmpRepo();
+  const yaml = expectedOutputs(root, objectPins).find((o) => o.file === '.github/workflows/treewarden.yml').apply(root);
+  assert.match(yaml, new RegExp(`uses: actions/checkout@${sha} # v5\\n`));
+  assert.match(yaml, new RegExp(`uses: vmoranv/treewarden@${sha} # v1\\.0\\.2\\n`));
+  assert.match(yaml, new RegExp(`uses: actions/setup-node@${sha}\\n`));
+
+  const withRef = (ref) => () =>
+    normalizePolicy({
+      version: 1,
+      preset: 'ts-lib',
+      language: 'js',
+      agents: ['claude'],
+      integrations: { ci: { actionPins: { 'actions/checkout': { ref, sha } } } },
+    });
+  assert.throws(withRef(''), /ref must be a non-empty string/);
+  assert.throws(withRef('   '), /ref must be a non-empty string/);
+  assert.throws(withRef('v5 '), /whitespace/);
+  assert.throws(withRef('v 5'), /whitespace/);
+  assert.throws(withRef('v5#x'), /whitespace/);
+  assert.throws(withRef(5), /ref must be a non-empty string/);
+  assert.throws(
+    () =>
+      normalizePolicy({
+        version: 1,
+        preset: 'ts-lib',
+        language: 'js',
+        agents: ['claude'],
+        integrations: { ci: { actionPins: { 'actions/checkout': { sha, tag: 'v5' } } } },
+      }),
+    /unknown key "integrations\.ci\.actionPins\.actions\/checkout\.tag"/
+  );
+  assert.throws(
+    () =>
+      normalizePolicy({
+        version: 1,
+        preset: 'ts-lib',
+        language: 'js',
+        agents: ['claude'],
+        integrations: { ci: { actionPins: { 'actions/checkout': { ref: 'v5' } } } },
+      }),
+    /sha is required/
+  );
 });
 
 test('boundary scanner flags cross-module imports through static template literals', () => {

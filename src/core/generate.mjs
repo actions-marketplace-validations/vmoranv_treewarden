@@ -183,9 +183,14 @@ const DEFAULT_ACTION_REFS = {
 };
 
 // Maps default action keys (or pinned keys) to the ref used in the generated workflow.
+// A pin normalizes to `{ ref, sha }`; pinned actions use the SHA (with an optional `# ref` comment).
 function actionRef(action, pins) {
   const pinned = pins && pins[action];
-  if (pinned) return pinned;
+  if (pinned && typeof pinned === 'object') {
+    if (pinned.sha) return pinned.ref ? `${pinned.sha} # ${pinned.ref}` : pinned.sha;
+  } else if (typeof pinned === 'string' && pinned) {
+    return pinned;
+  }
   return DEFAULT_ACTION_REFS[action];
 }
 

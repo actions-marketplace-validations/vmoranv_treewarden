@@ -6,6 +6,7 @@ import { normalizePolicy, loadPolicy, presetNames } from './core/policy.mjs';
 import { driftEntries, hookConfigIssues, sync } from './core/generate.mjs';
 import { loadBaseline, saveBaseline, splitByBaseline, violationKey } from './core/ratchet.mjs';
 import { writeIfChanged } from './core/util.mjs';
+import { updateActions } from './core/updateActions.mjs';
 
 const BOOLEAN_FLAGS = new Set(['force', 'verbose', 'strict', 'update', 'help', 'audit', 'full']);
 const SCHEMA_URL = 'https://raw.githubusercontent.com/vmoranv/treewarden/master/schema/treewarden.schema.json';
@@ -256,6 +257,18 @@ export function run(argv, opts = {}) {
         for (const warning of boundaryWarnings(policy)) log(`warn ${warning}`);
         return checks.every(([, ok]) => ok) && baselineOk && !hookIssues.length ? 0 : 1;
       }
+      case 'update-actions': {
+        const only = flags.only === true ? undefined : flags.only ? String(flags.only) : undefined;
+        const result = updateActions({ root, only });
+        for (const c of result.changes) {
+          const from = c.from.ref ? `${c.from.ref} (${c.from.sha.slice(0, 12)})` : c.from.sha;
+          log(`updated ${c.action} ${from} -> ${c.to.ref} (${c.to.sha})`);
+        }
+        for (const s of result.skipped) log(`skipped ${s} (no tag)`);
+        for (const e of result.errors) log(`error: ${e.action}: ${e.message}`);
+        if (!result.changes.length && !result.skipped.length && !result.errors.length) log('update-actions: already up to date');
+        return result.errors.length ? 1 : 0;
+      }
       case 'help':
       case '--help':
       case '-h':
@@ -273,6 +286,7 @@ export function run(argv, opts = {}) {
             '  ratchet --update [--full]  freeze current violations (shrink-only when a baseline exists)',
             '  audit [dir] [--strict]  scan a directory tree for repo policies and report a pass table',
             '  doctor               verify policy file, guard scripts, hooks fail-closed config and baseline',
+            '  update-actions [--only <owner/repo>]  refresh pinned action refs+SHAs from upstream tags and re-sync',
             '',
             'Docs: https://github.com/vmoranv/treewarden',
           ].join('\n')

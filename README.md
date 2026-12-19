@@ -46,6 +46,7 @@ The plugin ships the `treewarden` skill (setup + maintenance workflow). Hook enf
 | `check [--verbose] [--audit]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
 | `ratchet --update [--full]` | freeze current violations in `.treewarden/baseline.json`; shrink-only once a baseline exists, `--full` to also freeze new ones |
 | `audit [dir] [--strict]` | walk a directory tree for repos with policies and print a pass table |
+| `update-actions [--only owner/repo]` | resolve latest semver tag of each pinned action via `git ls-remote`, rewrite `treewarden.json` pins, then sync |
 | `doctor` | verify policy, guard scripts, fail-closed hook config and baseline |
 
 Exit codes: `0` ok, `1` policy/drift failure, `2` usage or config error.
@@ -79,7 +80,7 @@ Glob semantics: `*` matches one path segment, `**` matches any depth (zero or mo
 
 `modules.aliases` maps import prefixes to repo-relative directories; module boundary scanning (`check` and the write-guard) resolves alias imports, not only relative ones, so cross-module imports through `@modules/...` are caught too.
 
-`integrations.ci` is `true`/`false`, or an object `{ "enabled": true, "actionPins": { "owner/repo": "<40-char commit SHA>" } }` to pin the generated workflow's `actions/checkout` and `actions/setup-node` by full commit SHA.
+`integrations.ci` is `true`/`false`, or an object `{ "enabled": true, "actionPins": { "owner/repo": { "ref": "v7", "sha": "<40-char commit SHA>" } } }` to pin the generated workflow's actions (`actions/checkout`, `actions/setup-node`, ...) by full commit SHA; the generated line is `uses: owner/repo@<sha> # <ref>`. A legacy plain `"<40-char commit SHA>"` value is still accepted and generates `uses: owner/repo@<sha>` without a `# ref` comment. Run `treewarden update-actions` (optionally `--only owner/repo`) to refresh every pin to its latest semver tag and re-sync.
 
 Presets: `ts-lib`, `ts-service`, `py-service`, `go-service`, `nx-monorepo`, `generic`. Presets only seed `init`; after that the explicit file is used as written.
 
@@ -91,7 +92,7 @@ Validation is strict: `version: 1`, unknown top-level or nested keys, wrong type
 | --- | --- | --- |
 | write-guard hook (Claude Code) | `.claude/hooks/treewarden-guard.mjs`, `.claude/settings.json` | PreToolUse (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`) with `onFailure: "block"` (needs Claude Code v2.1.295+) denies unlisted/denied paths, protected generated files, and forbidden cross-module imports (relative or via `modules.aliases`) in written content |
 | write-guard hook (Cursor) | `.cursor/hooks/treewarden-guard.mjs`, `.cursor/hooks.json` | `preToolUse` with `failClosed: true`, matcher `^(Write|Edit)$`, timeout 10s, returns `{ permission: "deny", user_message, agent_message }` |
-| CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet; action SHAs pinned via `integrations.ci.actionPins` |
+| CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet; action pins (ref + SHA) in `integrations.ci.actionPins`, refreshed with `treewarden update-actions` |
 | AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, and how to verify |
 | dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module imports (relative and via `modules.aliases`) at dependency-graph level |
 

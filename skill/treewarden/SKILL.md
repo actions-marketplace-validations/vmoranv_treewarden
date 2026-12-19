@@ -14,7 +14,7 @@ One policy file (`treewarden.json`) generates every enforcement surface: PreTool
 3. Open `treewarden.json` and tighten against the real repo tree:
    - `layout.allow` must list every legitimate top-level path (globs: `*` = one segment, `**` = any depth). Add `deny` for paths that are never allowed.
    - `modules.root` + `modules.isolated: true` only if the repo really has isolated modules (relative cross-module imports will be flagged); add `modules.aliases` (prefix → repo-relative dir, e.g. `"@modules": "src/modules"`) so alias imports are resolved and scanned at module boundaries too.
-   - `integrations.*`: enable `ci`, `agentsMd`, `dependencyCruiser` as needed; `integrations.ci` may also be an object `{ "enabled": true, "actionPins": { "owner/repo": "<40-char commit SHA>" } }` to pin the generated workflow's actions by full commit SHA.
+   - `integrations.*`: enable `ci`, `agentsMd`, `dependencyCruiser` as needed; `integrations.ci` may also be an object `{ "enabled": true, "actionPins": { "owner/repo": { "ref": "v7", "sha": "<40-char commit SHA>" } } }` (legacy plain SHA string still accepted) to pin the generated workflow's actions — generated as `uses: owner/repo@<sha> # <ref>` — and run `treewarden update-actions [--only owner/repo]` to refresh pins to the latest semver tag and re-sync.
 4. Run `treewarden sync` and `treewarden check`.
 5. Legacy repo with existing violations: run `treewarden ratchet --update` once, commit `.treewarden/baseline.json`. New violations still fail; frozen ones are visible in `check --verbose`.
 6. Do not use exceptions to silence real violations. If genuinely needed, add `{ path, rule, reason, owner }` — required fields, listed by `treewarden check --audit`.
@@ -28,6 +28,7 @@ One policy file (`treewarden.json`) generates every enforcement surface: PreTool
 | `treewarden check [--verbose] [--audit]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
 | `treewarden ratchet --update [--full]` | freeze current violations; shrink-only when a baseline exists (`--full` includes new ones) |
 | `treewarden audit [dir] [--strict]` | scan a directory tree for repos with policies and report pass table |
+| `treewarden update-actions [--only owner/repo]` | resolve latest semver tag via `git ls-remote`, rewrite `treewarden.json` pins, and sync |
 | `treewarden doctor` | verify policy file, guard scripts, fail-closed hook config and baseline |
 
 ## Rules
