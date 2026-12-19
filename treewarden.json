@@ -1,0 +1,92 @@
+{
+  "$schema": "./schema/treewarden.schema.json",
+  "version": 1,
+  "preset": "ts-service",
+  "language": "js",
+  "agents": ["claude"],
+  "description": "One policy, every agent — repo structure guardrails at org scale",
+  "layout": {
+    "allow": [
+      ".gitignore",
+      ".gitattributes",
+      ".editorconfig",
+      "README.md",
+      "LICENSE",
+      "CHANGELOG.md",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      "AGENTS.md",
+      "treewarden.json",
+      ".dependency-cruiser.cjs",
+      ".github/**",
+      ".treewarden/**",
+      ".claude/**",
+      ".cursor/**",
+      ".claude-plugin/**",
+      "src/**",
+      "test/**",
+      "tests/**",
+      "docs/**",
+      "scripts/**",
+      "skill/**",
+      "hooks/**",
+      "bin/**",
+      "schema/**",
+      "package.json",
+      "package-lock.json",
+      "pnpm-lock.yaml",
+      "yarn.lock",
+      "tsconfig*.json",
+      "eslint.config.*",
+      ".eslintrc*",
+      ".prettierrc*",
+      "prettier.config.*",
+      "vitest.config.*",
+      "jest.config.*",
+      "tsup.config.*",
+      "vite.config.*",
+      "rollup.config.*",
+      "webpack.config.*",
+      ".npmrc",
+      ".nvmrc",
+      ".env.example",
+      "action.yml",
+      "action.mjs"
+    ],
+    "deny": [],
+    "ignore": [
+      ".git/**",
+      "node_modules/**",
+      "dist/**",
+      "build/**",
+      "coverage/**",
+      "vendor/**",
+      ".nx/**"
+    ]
+  },
+  "modules": {
+    "root": "src/modules",
+    "isolated": false
+  },
+  "guard": {
+    "protected": [
+      ".treewarden/**",
+      ".claude/hooks/treewarden-guard.mjs",
+      ".claude/settings.json",
+      ".cursor/hooks/treewarden-guard.mjs",
+      ".cursor/hooks.json",
+      ".github/workflows/treewarden.yml",
+      ".dependency-cruiser.cjs"
+    ]
+  },
+  "exceptions": [],
+  "ratchet": {
+    "enabled": true,
+    "baseline": ".treewarden/baseline.json"
+  },
+  "integrations": {
+    "agentsMd": true,
+    "ci": true,
+    "dependencyCruiser": true
+  }
+}

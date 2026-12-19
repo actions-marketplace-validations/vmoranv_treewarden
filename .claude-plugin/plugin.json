@@ -1,0 +1,11 @@
+{
+  "name": "treewarden",
+  "version": "0.1.0",
+  "description": "Setup and enforce repo structure guardrails for AI coding agents: one policy, generated hooks, module boundaries, ratchet baseline, drift-checked AGENTS.md",
+  "author": {
+    "name": "vmoranv"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/vmoranv/treewarden",
+  "skills": "./skill/"
+}

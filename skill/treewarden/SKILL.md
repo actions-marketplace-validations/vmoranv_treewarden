@@ -1,0 +1,38 @@
+---
+name: treewarden
+description: Setup and maintain repo structure guardrails for AI coding agents (hooks + layout policy + module boundaries + ratchet baseline + drift-checked AGENTS.md). Use when the user says setup structure guardrails, constrain directory structure, prevent AI from creating files in the repo root, 结构约束, 防止 AI 乱建文件, or asks to enforce a repo policy across an org.
+---
+
+# treewarden
+
+One policy file (`treewarden.json`) generates every enforcement surface: PreToolUse hooks for Claude Code and Cursor, a CI workflow, a generated `AGENTS.md` block, and optional dependency-cruiser rules. `sync` regenerates them; `check` fails CI on drift or new violations; `ratchet` freezes legacy violations so only new ones block.
+
+## Setup (run in the target repo root)
+
+1. Detect what exists: `ls` root, read `package.json` / `pyproject.toml` / `go.mod` / `nx.json`, check `.claude/`, `.cursor/`. Do not guess the language.
+2. Run `npx github:vmoranv/treewarden init` (or `node <path-to-treewarden>/bin/treewarden.mjs init`). It picks a preset from detected language (`ts-lib`, `ts-service`, `py-service`, `go-service`, `nx-monorepo`, `generic`), writes `treewarden.json`, and syncs generated files.
+3. Open `treewarden.json` and tighten against the real repo tree:
+   - `layout.allow` must list every legitimate top-level path (globs: `*` = one segment, `**` = any depth). Add `deny` for paths that are never allowed.
+   - `modules.root` + `modules.isolated: true` only if the repo really has isolated modules (relative cross-module imports will be flagged).
+   - `integrations.*`: enable `ci`, `agentsMd`, `dependencyCruiser` as needed.
+4. Run `treewarden sync` and `treewarden check`.
+5. Legacy repo with existing violations: run `treewarden ratchet --update` once, commit `.treewarden/baseline.json`. New violations still fail; frozen ones are visible in `check --verbose`.
+6. Do not use exceptions to silence real violations. If genuinely needed, add `{ path, rule, reason, owner }` — required fields, listed by `treewarden check --audit`.
+
+## Commands
+
+| command | purpose |
+| --- | --- |
+| `treewarden init [--preset P] [--language auto] [--agent claude,cursor] [--force]` | write `treewarden.json` from preset and sync |
+| `treewarden sync` | regenerate hooks, workflow, AGENTS.md block, dependency-cruiser config |
+| `treewarden check [--verbose]` | drift + layout + module boundaries + ratchet; exit 1 on failure |
+| `treewarden ratchet --update` | freeze current violations in `.treewarden/baseline.json` |
+| `treewarden audit [dir] [--strict]` | scan a directory tree for repos with policies and report pass table |
+| `treewarden doctor` | verify policy file, hooks, baseline exist |
+
+## Rules
+
+- Never hand-edit generated files (`.claude/**`, `.cursor/**`, `.github/workflows/treewarden.yml`, `.dependency-cruiser.cjs`, the `treewarden` block in `AGENTS.md`). Edit `treewarden.json`, then `sync`.
+- Guard covers Write/Edit tool calls only; Bash redirects can bypass it. `check` in CI is the enforcement backstop.
+- New files belong in `src/` (or allowed paths); top-level new `.js/.ts/.py/.go/.md` files are denied unless `layout.allow` says otherwise.
+- Keep `treewarden.json` explicit: presets only seed it; the normalized file is the single source of truth.

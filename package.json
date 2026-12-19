@@ -1,0 +1,43 @@
+{
+  "name": "treewarden",
+  "version": "0.1.0",
+  "description": "One repo policy, every agent: layout guards, module boundaries, ratchet baselines and drift checks for AI coding agents at org scale",
+  "type": "module",
+  "bin": {
+    "treewarden": "bin/treewarden.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "hooks/",
+    "schema/",
+    "action.mjs",
+    "action.yml",
+    "skill/",
+    ".claude-plugin/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "sync": "node bin/treewarden.mjs sync",
+    "check": "node bin/treewarden.mjs check"
+  },
+  "keywords": [
+    "ai-agents",
+    "guardrails",
+    "repo-structure",
+    "claude-code",
+    "cursor",
+    "policy-as-code",
+    "ratchet",
+    "monorepo"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vmoranv/treewarden.git"
+  },
+  "homepage": "https://github.com/vmoranv/treewarden#readme"
+}

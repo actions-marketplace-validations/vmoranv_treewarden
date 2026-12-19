@@ -1,0 +1,10 @@
+name: treewarden
+description: Check repository structure policy (layout, generated drift, module boundaries)
+inputs:
+  args:
+    description: treewarden command arguments
+    required: false
+    default: check
+runs:
+  using: node20
+  main: action.mjs

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "treewarden.schema.json",
+  "title": "treewarden policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "description": { "type": "string" },
+    "preset": {
+      "enum": ["ts-lib", "ts-service", "py-service", "go-service", "nx-monorepo", "generic"]
+    },
+    "language": { "enum": ["auto", "ts", "js", "python", "go", "generic"] },
+    "agents": {
+      "oneOf": [
+        { "const": "auto" },
+        { "type": "array", "items": { "enum": ["claude", "cursor"] }, "uniqueItems": true }
+      ]
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "deny": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "ignore": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": { "type": "string", "minLength": 1 },
+        "isolated": { "type": "boolean" }
+      }
+    },
+    "guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protected": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "reason", "owner"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "rule": { "enum": ["layout", "modules", "all"] },
+          "reason": { "type": "string", "minLength": 1 },
+          "owner": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "ratchet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "baseline": { "type": "string", "minLength": 1 }
+      }
+    },
+    "integrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agentsMd": { "type": "boolean" },
+        "ci": { "type": "boolean" },
+        "dependencyCruiser": { "type": "boolean" }
+      }
+    }
+  }
+}
