@@ -169,3 +169,27 @@ test('severity warn does not fail check; json/why/tree/model commands work', () 
   assert.equal(typeof mj.importGraph.edges, 'number');
   assert.equal(typeof summarizeModel(root, policy([], { layout: { allow: ['**'], deny: [], ignore: [] } })).files, 'number');
 });
+
+test('no-import-cycles ignores type-only imports by default; includeTypeOnly counts them', () => {
+  const root = tmpRepo();
+  put(root, 'src/a.ts', `import type { B } from './b';\nexport type A = string;\n`);
+  put(root, 'src/b.ts', `import type { A } from './a';\nexport type B = A;\n`);
+  put(root, 'src/c.ts', `import { d } from './d';\nexport const c = d;\n`);
+  put(root, 'src/d.ts', `import { c } from './c';\nexport const d = c;\n`);
+  put(root, 'src/e.ts', `import type { F } from './f';\nexport type E = F;\n`);
+  put(root, 'src/f.ts', `import { e } from './e';\nexport const f = e;\n`);
+  put(root, 'src/g.ts', `import { type H, type I } from './h';\nexport type G = H | I;\n`);
+  put(root, 'src/h.ts', `import { g } from './g';\nexport interface H { g: typeof g }\nexport interface I { x: number }\nexport const g = 1;\n`);
+  const files = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts', 'src/f.ts', 'src/g.ts', 'src/h.ts'];
+  const p = policy([{ id: 'cy', type: 'no-import-cycles', scope: 'src/**' }]);
+  const v = ruleViolations(root, p, files);
+  assert.equal(v.length, 1, JSON.stringify(v));
+  assert.match(v[0].detail, /src\/c\.ts/);
+  const pAll = policy([{ id: 'cy', type: 'no-import-cycles', scope: 'src/**', includeTypeOnly: true }]);
+  // a<->b (pure type), e<->f (type+value), g<->h (type+value), c<->d (value) => 4 components
+  assert.equal(ruleViolations(root, pAll, files).length, 4);
+  // mixed value+type import is a runtime edge
+  const g = buildImportGraph(root, p, files);
+  const eEdge = g.edges.get('src/e.ts').find((x) => x.target === 'src/f.ts');
+  assert.equal(eEdge.typeOnly, true);
+});

@@ -114,16 +114,78 @@ function stripComments(src) {
   return out;
 }
 
+// True when a TypeScript import/export statement is erased at runtime:
+//   import type { A } from '...'      -> yes
+//   export type { A } from '...'      -> yes
+//   import { type A, type B } from ... -> yes (all bindings are `type`)
+//   import { type A, B } from ...     -> no (value binding B remains)
+function statementIsTypeOnly(clean, matchIndex) {
+  // Dynamic `import('...')` used as a type expression (`x: import('...').T` or
+  // `type X = import('...').T`) is erased at runtime; treat it as type-only unless it is
+  // clearly an awaited call (`await import(...)`).
+  const dyn = clean.slice(matchIndex, matchIndex + 12);
+  if (/^import\s*\(/.test(dyn) || /^\s*import\s*\(/.test(dyn)) {
+    const prev = clean.slice(Math.max(0, matchIndex - 60), matchIndex).replace(/\s+$/, '');
+    const lastChar = prev.slice(-1);
+    if (lastChar === ':' || /\b(?:extends|implements|type|interface)\s*$/.test(prev)) {
+      return true;
+    }
+    // `import('...').Type` used as a type annotation inside generics: `Map<string, import(...).T>`
+    const closeParen = clean.indexOf(')', matchIndex + 6);
+    if (closeParen !== -1 && clean[closeParen + 1] === '.') {
+      if (/[<,]$/.test(prev) || prev === '') return true;
+    }
+  }
+  // Find the statement start: the nearest `import` or `export` keyword before this match.
+  const head = clean.slice(Math.max(0, matchIndex - 4000), matchIndex);
+  const kw = /(?:^|[^\w$])(import|export)\b/g;
+  let start = -1;
+  let lastKind = '';
+  let mm;
+  while ((mm = kw.exec(head))) {
+    // Only statements that start a statement (after ;, }, newline, or start of file).
+    const before = head.slice(mm.index === 0 ? 0 : mm.index - 1, mm.index);
+    if (before && /[\w$]/.test(before) && !/\b(?:from|import|export)/.test(mm[0])) continue;
+    start = mm.index + mm[0].length;
+    lastKind = mm[1];
+  }
+  if (start === -1) return false;
+  const stmt = head.slice(start);
+  const trimmed = stmt.trimStart();
+  if (/^type\b/.test(trimmed)) return true;
+  const brace = trimmed.match(/^\{([\s\S]*?)\}/);
+  if (brace) {
+    const parts = brace[1]
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length && parts.every((s) => /^type\s+[A-Za-z_$]/.test(s) || /\bas\s+type\b/.test(s))) {
+      return true;
+    }
+  }
+  void lastKind;
+  return false;
+}
+
 // Scans a source file for repo-local import specifiers (comments stripped).
-function scanImportSpecs(src) {
+export function scanImportSpecs(src) {
   const clean = stripComments(src);
   const out = [];
   IMPORT_SPEC_RE.lastIndex = 0;
   let m;
   while ((m = IMPORT_SPEC_RE.exec(clean))) {
-    out.push({ spec: m[1] ?? m[2], line: clean.slice(0, m.index).split('\n').length });
+    const typeOnly = statementIsTypeOnly(clean, m.index);
+    out.push({ spec: m[1] ?? m[2], line: clean.slice(0, m.index).split('\n').length, typeOnly });
   }
   return out;
+}
+
+// True when the specifier is a TypeScript type-only import/export (`import type`, `export type from`,
+// or a statement whose named bindings are all `type X`).
+function isTypeOnlySpecifier(spec, sourceText) {
+  // Callers that need type info pass the source text; without it we fall back to false.
+  if (!sourceText) return false;
+  return scanImportSpecs(sourceText).some((s) => s.spec === spec && s.typeOnly);
 }
 
 function normalizePosixPath(p) {
@@ -402,11 +464,11 @@ export function buildImportGraph(root, policy, files = listFiles(root)) {
       continue;
     }
     const out = [];
-    for (const { spec, line } of scanImportSpecs(src)) {
+    for (const { spec, line, typeOnly } of scanImportSpecs(src)) {
       const target = resolveImportTarget(root, spec, file, aliases);
       if (!target) continue;
       const resolved = fileSet.has(target) || existsSync(join(root, target));
-      out.push({ spec, target, resolved, line });
+      out.push({ spec, target, resolved, line, typeOnly });
       if (!resolved) dangling.push({ file, line, spec, target });
     }
     edges.set(file, out);
@@ -604,10 +666,14 @@ export function ruleViolations(root, policy, files = listFiles(root)) {
       const nodes = files.filter((f) => scopeRe.test(f) && SOURCE_EXT_RE.test(f));
       const nodeSet = new Set(nodes);
       const adj = new Map();
+      const includeTypeOnly = rule.includeTypeOnly === true;
       for (const n of nodes) {
         adj.set(
           n,
-          (g.edges.get(n) || []).map((e) => e.target).filter((t) => nodeSet.has(t) && t !== n),
+          (g.edges.get(n) || [])
+            .filter((e) => includeTypeOnly || !e.typeOnly)
+            .map((e) => e.target)
+            .filter((t) => nodeSet.has(t) && t !== n),
         );
       }
       const index = new Map();

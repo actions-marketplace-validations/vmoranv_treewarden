@@ -508,6 +508,13 @@ function normalizeRules(value) {
         throw new Error(`treewarden.json: ${label}.suffix must be a non-empty string`);
       }
       out.push({ ...base, from, to, suffix });
+    } else if (type === 'no-import-cycles') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'scope', 'includeTypeOnly'], label);
+      if (raw.includeTypeOnly !== undefined && typeof raw.includeTypeOnly !== 'boolean') {
+        throw new Error(`treewarden.json: ${label}.includeTypeOnly must be a boolean`);
+      }
+      const scope = raw.scope === undefined ? '**' : normalizeRuleGlob(raw.scope, `${label}.scope`);
+      out.push({ ...base, scope, ...(raw.includeTypeOnly === true ? { includeTypeOnly: true } : {}) });
     } else {
       rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'scope'], label);
       const scope = raw.scope === undefined ? '**' : normalizeRuleGlob(raw.scope, `${label}.scope`);

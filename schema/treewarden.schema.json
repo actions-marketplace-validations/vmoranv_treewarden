@@ -795,6 +795,9 @@
               "scope": {
                 "type": "string",
                 "minLength": 1
+              },
+              "includeTypeOnly": {
+                "type": "boolean"
               }
             }
           }
