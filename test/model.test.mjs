@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../src/cli.mjs';
 import { normalizePolicy } from '../src/core/policy.mjs';
-import { buildImportGraph, ruleViolations, summarizeModel, tsconfigPaths } from '../src/core/scan.mjs';
+import { boundaryViolations, buildImportGraph, ruleViolations, summarizeModel, tsconfigPaths } from '../src/core/scan.mjs';
 
 function tmpRepo() {
   return mkdtempSync(join(tmpdir(), 'tw-model-'));
@@ -109,6 +109,24 @@ test('tsconfig extends + paths + index resolution; dangling and cycle rules', ()
   const v = ruleViolations(root, p, files);
   assert.ok(v.some((x) => x.rule === 'rules/dang' && x.file === 'src/m/a.ts'));
   assert.ok(v.some((x) => x.rule === 'rules/cyc' && /src\/m\/a.ts/.test(x.detail)));
+});
+
+test('comment stripping preserves line numbers for module boundary violations', () => {
+  const root = tmpRepo();
+  const src = [
+    '/* multi',
+    '   line',
+    '*/',
+    '// comment',
+    'import { x } from "../other/x";',
+    '',
+  ].join('\n');
+  put(root, 'src/modules/a/mod.ts', src);
+  put(root, 'src/modules/other/x.ts', 'export const x = 1;\n');
+  const p = policy([], { modules: { root: 'src/modules', isolated: true, aliases: {} } });
+  const v = boundaryViolations(root, p, ['src/modules/a/mod.ts', 'src/modules/other/x.ts']);
+  assert.equal(v.length, 1);
+  assert.equal(v[0].line, 5);
 });
 
 test('severity warn does not fail check; json/why/tree/model commands work', () => {

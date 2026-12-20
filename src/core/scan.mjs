@@ -100,7 +100,12 @@ function stripComments(src) {
     }
     if (ch === '/' && src[i + 1] === '*') {
       const end = src.indexOf('*/', i + 2);
-      i = end === -1 ? src.length : end + 2;
+      const stop = end === -1 ? src.length : end + 2;
+      // keep newlines so reported line numbers match the original file
+      for (let j = i; j < stop; j++) {
+        if (src[j] === '\n') out += '\n';
+      }
+      i = stop;
       continue;
     }
     out += ch;
