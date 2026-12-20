@@ -613,13 +613,14 @@ export function normalizePolicy(raw, ctx = {}) {
   if (raw.modules !== undefined) {
     assertObject(raw.modules, 'modules');
     rejectUnknownKeys(raw.modules, ['root', 'isolated', 'aliases'], 'modules');
-    if (raw.modules.isolated !== undefined && typeof raw.modules.isolated !== 'boolean') {
-      throw new Error('treewarden.json: modules.isolated must be a boolean');
+    const iso = raw.modules.isolated;
+    if (iso !== undefined && iso !== true && iso !== false && iso !== 'public-api') {
+      throw new Error('treewarden.json: modules.isolated must be a boolean or "public-api"');
     }
   }
   const modules = { ...preset.modules, ...(raw.modules || {}) };
   modules.root = normalizeRelativePath(modules.root, 'modules.root');
-  modules.isolated = modules.isolated !== false;
+  modules.isolated = modules.isolated === 'public-api' ? 'public-api' : modules.isolated !== false;
   modules.aliases = normalizeAliases(raw.modules?.aliases ?? ctx.aliases ?? {}, 'modules.aliases');
 
   if (raw.guard !== undefined) {

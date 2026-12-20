@@ -399,3 +399,37 @@ test('guard enforces naming (regex), allow-files and dir-depth from treewarden.j
   assert.equal(JSON.parse(deep.stdout).hookSpecificOutput.permissionDecision, 'deny');
   assert.match(JSON.parse(deep.stdout).hookSpecificOutput.permissionDecisionReason, /dd/);
 });
+
+test('guard with modules.isolated "public-api" allows @modules/<m> index and denies deep imports', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.modules.alias = undefined;
+  p.modules.isolated = 'public-api';
+  p.modules.aliases = { '@modules': 'src/modules' };
+  writeFileSync(file, JSON.stringify(p, null, 2));
+  mkdirSync(join(root, 'src/modules/a'), { recursive: true });
+  mkdirSync(join(root, 'src/modules/b'), { recursive: true });
+
+  const ok = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: {
+      file_path: join(root, 'src/modules/a/x.ts'),
+      content: "import { pub } from '@modules/b';\n",
+    },
+  });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(ok.stdout, '');
+
+  const deep = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: {
+      file_path: join(root, 'src/modules/a/x.ts'),
+      content: "import { deep } from '@modules/b/internal';\n",
+    },
+  });
+  assert.equal(deep.code, 0, deep.stderr);
+  const dOut = JSON.parse(deep.stdout);
+  assert.equal(dOut.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(dOut.hookSpecificOutput.permissionDecisionReason, /public API/);
+});

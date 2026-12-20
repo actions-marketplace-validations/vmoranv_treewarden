@@ -193,3 +193,23 @@ test('no-import-cycles ignores type-only imports by default; includeTypeOnly cou
   const eEdge = g.edges.get('src/e.ts').find((x) => x.target === 'src/f.ts');
   assert.equal(eEdge.typeOnly, true);
 });
+
+test('modules.isolated "public-api" allows index.* public entry and flags deep imports', () => {
+  const root = tmpRepo();
+  put(root, 'src/modules/a/mod.ts', `import { pub } from '@modules/b';\nimport { deep } from '@modules/b/internal';\nimport { rel } from '../b/index';\nimport { relDeep } from '../b/private';\n`);
+  put(root, 'src/modules/b/index.ts', 'export const pub = 1;\n');
+  put(root, 'src/modules/b/internal.ts', 'export const deep = 2;\n');
+  put(root, 'src/modules/b/private.ts', 'export const relDeep = 3;\n');
+  const files = ['src/modules/a/mod.ts', 'src/modules/b/index.ts', 'src/modules/b/internal.ts', 'src/modules/b/private.ts'];
+  const p = policy([], { modules: { root: 'src/modules', isolated: 'public-api', aliases: { '@modules': 'src/modules' } } });
+  const v = boundaryViolations(root, p, files);
+  assert.equal(v.length, 2, JSON.stringify(v, null, 2));
+  assert.ok(v.every((x) => x.rule === 'modules/deep-import'));
+  assert.match(v[0].detail, /internal/);
+  // strict mode still flags every cross-module import
+  const strict = policy([], { modules: { root: 'src/modules', isolated: true, aliases: { '@modules': 'src/modules' } } });
+  assert.equal(boundaryViolations(root, strict, files).length, 4);
+  // false disables scanning
+  const off = policy([], { modules: { root: 'src/modules', isolated: false, aliases: { '@modules': 'src/modules' } } });
+  assert.equal(boundaryViolations(root, off, files).length, 0);
+});

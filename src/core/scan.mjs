@@ -226,8 +226,12 @@ export function resolveSpec(spec, fromFile, aliases, modulesRoot) {
 }
 
 // Path-based module isolation for JS/TS imports under modules.root (relative and alias-resolved).
+// `modules.isolated: true` forbids every cross-module import; `"public-api"` allows imports that
+// resolve to the target module's `index.*` entry (its public API) and flags deep imports as
+// `modules/deep-import`.
 export function boundaryViolations(root, policy, files = listFiles(root)) {
   if (!policy.modules.isolated) return [];
+  const publicApiMode = policy.modules.isolated === 'public-api';
   const modulesRoot = policy.modules.root;
   const prefix = modulesRoot + '/';
   const aliases = policy.modules.aliases || {};
@@ -251,7 +255,20 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
       const target = resolveSpec(spec, file, aliases, modulesRoot);
       if (!target || !target.startsWith(prefix)) continue;
       const targetTail = target.slice(prefix.length).split('/')[0];
-      if (targetTail && targetTail !== moduleName) {
+      if (!targetTail || targetTail === moduleName) continue;
+      if (publicApiMode) {
+        // Cross-module imports must reach the target module's public entry (index.* or the
+        // module directory itself). Deep paths into internal files are flagged.
+        const rest = target.slice(prefix.length + targetTail.length + 1);
+        const isPublic = rest === '' || /^index(?:\.[cm]?[jt]sx?)?$/.test(rest);
+        if (isPublic) continue;
+        violations.push({
+          rule: 'modules/deep-import',
+          file,
+          line,
+          detail: `module "${moduleName}" deep-imports "${spec}" inside module "${targetTail}" (import "@modules/${targetTail}" public API instead)`,
+        });
+      } else {
         violations.push({
           rule: 'modules/cross-module',
           file,

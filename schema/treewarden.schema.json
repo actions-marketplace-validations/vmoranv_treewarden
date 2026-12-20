@@ -90,7 +90,15 @@
           "minLength": 1
         },
         "isolated": {
-          "type": "boolean"
+          "description": "true: no cross-module imports; false: off; \"public-api\": cross-module imports allowed only via the target module index.* public entry.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "public-api"
+            }
+          ]
         },
         "aliases": {
           "type": "object",
