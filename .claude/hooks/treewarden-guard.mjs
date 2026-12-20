@@ -297,6 +297,13 @@ function ruleApplies(rel, rule) {
   const scope = rule.scope || '**';
   if (rule.type === 'layer-dependency') return true;
   if (rule.type === 'depth') return globToRegex(scope).test(rel);
+  if (rule.type === 'dir-depth' || rule.type === 'allow-files' || rule.type === 'naming') {
+    const dir = rel.slice(0, rel.lastIndexOf('/'));
+    if (globToRegex(scope).test(rel)) return true;
+    if (dir && globToRegex(scope).test(dir)) return true;
+    // scope such as "src/**" matches file paths; a directory under it also counts.
+    if (globToRegex(scope).test(dir + '/')) return true;
+  }
   const when = rule.when;
   if (when && typeof when === 'object' && typeof when.exists === 'string' && when.exists.trim()) {
     const root = POLICY.root;
