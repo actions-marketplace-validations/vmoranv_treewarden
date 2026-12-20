@@ -1,14 +1,22 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { detectAgents, detectLanguage, defaultPreset } from './core/detect.mjs';
-import { applyExceptions, boundaryViolations, boundaryWarnings, layoutViolations, listFiles, ruleViolations } from './core/scan.mjs';
+import {
+  applyExceptions,
+  boundaryViolations,
+  boundaryWarnings,
+  layoutViolations,
+  listFiles,
+  ruleViolations,
+  summarizeModel,
+} from './core/scan.mjs';
 import { normalizePolicy, loadPolicy, presetNames } from './core/policy.mjs';
 import { driftEntries, hookConfigIssues, sync } from './core/generate.mjs';
 import { loadBaseline, saveBaseline, splitByBaseline, violationKey } from './core/ratchet.mjs';
-import { writeIfChanged } from './core/util.mjs';
+import { compileGlob, compileGlobs, matchesAny, toPosix, writeIfChanged } from './core/util.mjs';
 import { updateActions } from './core/updateActions.mjs';
 
-const BOOLEAN_FLAGS = new Set(['force', 'verbose', 'strict', 'update', 'help', 'audit', 'full', 'no-hook']);
+const BOOLEAN_FLAGS = new Set(['force', 'verbose', 'strict', 'update', 'help', 'audit', 'full', 'no-hook', 'json']);
 const SCHEMA_URL = 'https://raw.githubusercontent.com/vmoranv/treewarden/v1/schema/treewarden.schema.json';
 const pos = (v) => `${v.file}${v.line ? ':' + v.line : ''}`;
 
@@ -51,13 +59,15 @@ function evaluate(root, policy, opts = {}) {
   ];
   const { kept, excepted } = applyExceptions(raw, policy);
   const drift = driftEntries(root, policy);
+  const warnings = kept.filter((v) => v.severity === 'warn');
+  const errors = kept.filter((v) => v.severity !== 'warn');
   let known = [];
-  let fresh = kept;
+  let fresh = errors;
   if (policy.ratchet.enabled && !opts.skipBaseline) {
     const frozen = loadBaseline(root, policy);
-    ({ known, fresh } = splitByBaseline(kept, frozen));
+    ({ known, fresh } = splitByBaseline(errors, frozen));
   }
-  return { files: files.length, drift, fresh, known, excepted, all: kept };
+  return { files: files.length, drift, fresh, known, warnings, excepted, all: errors };
 }
 
 function printEvaluation(result, opts = {}) {
@@ -74,6 +84,10 @@ function printEvaluation(result, opts = {}) {
     out.push(`Frozen (ratchet baseline): ${result.known.length}`);
     for (const v of result.known) out.push(`  [${v.rule}] ${pos(v)} — ${v.detail}`);
   }
+  if (result.warnings && result.warnings.length) {
+    out.push(`Warnings (rules with severity "warn"): ${result.warnings.length}`);
+    for (const v of result.warnings) out.push(`  [${v.rule}] ${pos(v)} — ${v.detail}`);
+  }
   if (result.excepted.length) {
     out.push(`Audited exceptions: ${result.excepted.length}`);
     for (const v of result.excepted) out.push(`  [${v.rule}] ${v.file} — owner ${v.exception.owner}: ${v.exception.reason}`);
@@ -88,6 +102,133 @@ function printEvaluation(result, opts = {}) {
 
 function exitCodeFor(result) {
   return result.drift.length || result.fresh.length ? 1 : 0;
+}
+
+function ruleMatchesPath(rule, rel) {
+  const scope = rule.scope || '**';
+  if (rule.type === 'depth' || rule.type === 'dir-depth' || rule.type === 'naming') {
+    return compileGlob(scope).test(rel);
+  }
+  if (rule.type === 'layer-dependency') {
+    return matchesAny(rel, compileGlobs(rule.from));
+  }
+  if (rule.type === 'require-files') {
+    const parent = toPosix(dirname(rel));
+    return parent !== '.' && compileGlob(rule.dirs).test(parent);
+  }
+  if (rule.type === 'allow-files') {
+    const parent = toPosix(dirname(rel));
+    return parent !== '.' && compileGlob(rule.scope).test(parent);
+  }
+  if (rule.type === 'mirror') {
+    return compileGlob(rule.from).test(rel);
+  }
+  if (rule.type === 'require-dirs') {
+    return rule.dirs.some((g) => compileGlob(g).test(rel.split('/')[0]));
+  }
+  return false;
+}
+
+function explainPath(root, policy, rel) {
+  const info = {
+    path: rel,
+    layout: {
+      allowMatch: (policy.layout.allow || []).filter((g) => compileGlob(g).test(rel)),
+      denyMatch: (policy.layout.deny || []).some((g) => compileGlob(g).test(rel)),
+      ignoreMatch: (policy.layout.ignore || []).some((g) => compileGlob(g).test(rel)),
+    },
+    inModule: false,
+    aliases: [],
+    rules: [],
+    violations: [],
+  };
+  info.allowMatch = info.layout.allowMatch;
+  info.denyMatch = info.layout.denyMatch;
+  info.ignoreMatch = info.layout.ignoreMatch;
+  const modulesPrefix = policy.modules.root + '/';
+  info.inModule = rel.startsWith(modulesPrefix);
+  for (const [key, value] of Object.entries(policy.modules.aliases || {})) {
+    if (rel.startsWith(value + '/') || rel === value) info.aliases.push(`${key} -> ${value}`);
+  }
+  for (const rule of policy.rules || []) {
+    if (ruleMatchesPath(rule, rel)) info.rules.push({ id: rule.id, type: rule.type, severity: rule.severity || 'error' });
+  }
+  const files = listFiles(root);
+  const raw = [...layoutViolations(root, policy, files), ...boundaryViolations(root, policy, files), ...ruleViolations(root, policy, files)];
+  const ancestors = new Set();
+  let d = toPosix(dirname(rel));
+  while (d && d !== '.' && d !== '..') {
+    ancestors.add(d + '/');
+    const idx = d.lastIndexOf('/');
+    d = idx === -1 ? '' : d.slice(0, idx);
+  }
+  info.violations = raw.filter((v) => v.file === rel || ancestors.has(v.file));
+  return info;
+}
+
+function buildTreeJson(files, sub) {
+  const rootNode = { name: sub || '.', type: 'dir', children: {} };
+  for (const f of files) {
+    const rel = sub ? f.slice(sub.length + 1) : f;
+    const parts = rel.split('/');
+    let node = rootNode;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const last = i === parts.length - 1;
+      node.children = node.children || {};
+      if (!node.children[part]) {
+        node.children[part] = last ? { name: part, type: 'file' } : { name: part, type: 'dir', children: {} };
+      }
+      node = node.children[part];
+    }
+  }
+  const toArray = (node) => {
+    if (node.type === 'file') return { name: node.name, type: 'file' };
+    const kids = Object.values(node.children || {})
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(toArray);
+    return { name: node.name, type: 'dir', children: kids };
+  };
+  return toArray(rootNode);
+}
+
+function renderTree(files, sub) {
+  const tree = buildTreeJson(files, sub);
+  const lines = [];
+  const walk = (node, prefix) => {
+    if (node.type === 'file') {
+      lines.push(prefix + node.name);
+      return;
+    }
+    if (node.name !== '.') lines.push(prefix + node.name + '/');
+    const kids = node.children || [];
+    for (const kid of kids) {
+      if (kid.type === 'dir') {
+        walk(kid, prefix + (node.name === '.' ? '' : '  '));
+      } else {
+        lines.push(prefix + (node.name === '.' ? '' : '  ') + kid.name);
+      }
+    }
+  };
+  walk(tree, '');
+  return lines.join('\n') || '(empty)';
+}
+
+function jsonEval(res, ok) {
+  const pick = (v) => ({ rule: v.rule, file: v.file, ...(v.line ? { line: v.line } : {}), detail: v.detail, severity: v.severity || 'error' });
+  return JSON.stringify(
+    {
+      ok,
+      files: res.files,
+      violations: res.fresh.map(pick),
+      frozen: res.known.map(pick),
+      warnings: (res.warnings || []).map(pick),
+      exceptions: res.excepted.map((v) => ({ ...pick(v), owner: v.exception.owner, reason: v.exception.reason })),
+      drift: res.drift,
+    },
+    null,
+    2
+  );
 }
 
 function init(root, flags, log) {
@@ -202,6 +343,11 @@ export function run(argv, opts = {}) {
       case 'check': {
         const policy = loadPolicy(root);
         const res = evaluate(root, policy);
+        const ok = exitCodeFor(res) === 0;
+        if (flags.format === 'json' || flags.json === true) {
+          log(jsonEval(res, ok));
+          return ok ? 0 : 1;
+        }
         const lines = printEvaluation(res, { verbose: flags.verbose === true, audit: flags.audit === true });
         lines.push(
           res.fresh.length || res.drift.length
@@ -210,6 +356,61 @@ export function run(argv, opts = {}) {
         );
         log(lines.join('\n'));
         return exitCodeFor(res);
+      }
+      case 'why': {
+        const target = positional[1];
+        if (!target) throw new Error('usage: treewarden why <path> [--json]');
+        const policy = loadPolicy(root);
+        const rel = toPosix(resolve(root, target)).replace(toPosix(root) + '/', '');
+        const info = explainPath(root, policy, rel);
+        if (flags.json === true || flags.format === 'json') {
+          log(JSON.stringify(info, null, 2));
+        } else {
+          const lines = [`path: ${rel}`];
+          lines.push(`layout.ignore match: ${info.layout.ignoreMatch ? 'yes' : 'no'}`);
+          lines.push(`layout.deny match: ${info.layout.denyMatch ? 'yes' : 'no'}`);
+          lines.push(`layout.allow match: ${info.layout.allowMatch.join(', ') || '(none)'}`);
+          lines.push(`in modules.root (${policy.modules.root}): ${info.inModule ? 'yes' : 'no'}`);
+          if (info.aliases.length) lines.push(`alias matches: ${info.aliases.join(', ')}`);
+          lines.push(`matching rules: ${info.rules.map((r) => `${r.id} (${r.type}, ${r.severity})`).join(', ') || '(none)'}`);
+          if (info.violations.length) {
+            lines.push('current violations:');
+            for (const v of info.violations) lines.push(`  [${v.rule}] ${v.file}${v.line ? ':' + v.line : ''} — ${v.detail}`);
+          } else {
+            lines.push('current violations: (none)');
+          }
+          log(lines.join('\n'));
+        }
+        return 0;
+      }
+      case 'tree': {
+        const policy = loadPolicy(root);
+        const sub = positional[1] ? toPosix(positional[1]).replace(/\/+$/, '') : '';
+        const files = listFiles(root).filter((f) => !sub || f === sub || f.startsWith(sub + '/'));
+        if (flags.json === true) {
+          log(JSON.stringify(buildTreeJson(files, sub), null, 2));
+          return 0;
+        }
+        log(renderTree(files, sub));
+        return 0;
+      }
+      case 'model': {
+        const policy = loadPolicy(root);
+        const model = summarizeModel(root, policy);
+        if (flags.json === true || flags.format === 'json') {
+          log(JSON.stringify(model, null, 2));
+        } else {
+          const lines = [
+            `files: ${model.files}, dirs: ${model.dirs}, max depth: ${model.maxDepth}`,
+            `top-level: ${model.topLevel.join(', ')}`,
+            `modules: root=${model.modules.root} isolated=${model.modules.isolated}`,
+            `aliases: ${Object.entries(model.aliases).map(([k, v]) => `${k}->${v}`).join(', ') || '(none)'}`,
+            `rules: ${model.rules.map((r) => `${r.id}:${r.type}:${r.severity}`).join(', ') || '(none)'}`,
+            `import graph: ${model.importGraph.edges} edges across ${model.importGraph.files} files, ${model.importGraph.dangling} dangling`,
+          ];
+          log(lines.join('\n'));
+        }
+        return 0;
       }
       case 'ratchet': {
         if (flags.update !== true && positional[1] !== 'update') {
@@ -313,6 +514,10 @@ export function run(argv, opts = {}) {
             '  audit [dir] [--strict]  scan a directory tree for repo policies and report a pass table',
             '  doctor               verify policy file, guard scripts, hooks fail-closed config (when hooks enabled) and baseline',
             '  update-actions [--only <owner/repo>]  refresh exact-version action pins (vX.Y.Z) to the latest release tag and re-sync',
+      '  check --format json | --json   machine-readable check result (violations, frozen, warnings, exceptions, drift)',
+      '  why <path> [--json]          explain layout/rules decisions and current violations for a path',
+      '  tree [path] [--json]         print the directory tree (respects ignore rules), optionally under a subpath',
+      '  model [--json]               print the project-tree model summary (layout, rules, aliases, import graph)',
             '',
             'Docs: https://github.com/vmoranv/treewarden',
           ].join('\n')

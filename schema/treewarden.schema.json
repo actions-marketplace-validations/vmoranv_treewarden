@@ -4,39 +4,100 @@
   "title": "treewarden policy",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version"],
+  "required": [
+    "version"
+  ],
   "properties": {
-    "$schema": { "type": "string" },
-    "version": { "const": 1 },
-    "description": { "type": "string" },
-    "preset": {
-      "enum": ["ts-lib", "ts-service", "py-service", "go-service", "nx-monorepo", "generic"]
+    "$schema": {
+      "type": "string"
     },
-    "language": { "enum": ["auto", "ts", "js", "python", "go", "generic"] },
+    "version": {
+      "const": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "preset": {
+      "enum": [
+        "ts-lib",
+        "ts-service",
+        "py-service",
+        "go-service",
+        "nx-monorepo",
+        "generic"
+      ]
+    },
+    "language": {
+      "enum": [
+        "auto",
+        "ts",
+        "js",
+        "python",
+        "go",
+        "generic"
+      ]
+    },
     "agents": {
       "oneOf": [
-        { "const": "auto" },
-        { "type": "array", "items": { "enum": ["claude", "cursor"] }, "uniqueItems": true }
+        {
+          "const": "auto"
+        },
+        {
+          "type": "array",
+          "items": {
+            "enum": [
+              "claude",
+              "cursor"
+            ]
+          },
+          "uniqueItems": true
+        }
       ]
     },
     "layout": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "allow": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "deny": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "ignore": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     },
     "modules": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "root": { "type": "string", "minLength": 1 },
-        "isolated": { "type": "boolean" },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "isolated": {
+          "type": "boolean"
+        },
         "aliases": {
           "type": "object",
-          "additionalProperties": { "type": "string", "minLength": 1 },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
           "description": "Import alias prefix to repo-relative directory, e.g. {\"@modules\":\"src/modules\"}."
         }
       }
@@ -45,7 +106,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "protected": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "protected": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     },
     "exceptions": {
@@ -53,58 +120,682 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["path", "reason", "owner"],
+        "required": [
+          "path",
+          "reason",
+          "owner"
+        ],
         "properties": {
-          "path": { "type": "string", "minLength": 1 },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
           "rule": {
             "description": "layout, modules, rules (all rule violations), rules/<id> (one rule), or all.",
             "anyOf": [
-              { "enum": ["layout", "modules", "rules", "all"] },
-              { "type": "string", "pattern": "^rules/[^/]+$" }
+              {
+                "enum": [
+                  "layout",
+                  "modules",
+                  "rules",
+                  "all"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^rules/[^/]+$"
+              }
             ]
           },
-          "reason": { "type": "string", "minLength": 1 },
-          "owner": { "type": "string", "minLength": 1 }
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
     "rules": {
       "type": "array",
-      "description": "Scoped architecture rules; violations are reported under rule id rules/<id>.",
+      "description": "Scoped project-tree model rules; violations are reported under rule id rules/<id>. Common optional fields: severity (error|warn), exclude (glob list), when.exists.",
       "items": {
         "oneOf": [
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "type", "max"],
+            "required": [
+              "id",
+              "type",
+              "max"
+            ],
             "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "type": { "const": "depth" },
-              "max": { "type": "integer", "minimum": 1 },
-              "scope": { "type": "string", "minLength": 1 }
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "depth"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "type", "from", "forbid"],
+            "required": [
+              "id",
+              "type",
+              "max"
+            ],
             "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "type": { "const": "layer-dependency" },
-              "from": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
-              "forbid": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "dir-depth"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "type", "dirs", "require"],
+            "required": [
+              "id",
+              "type",
+              "from",
+              "forbid"
+            ],
             "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "type": { "const": "require-files" },
-              "dirs": { "type": "string", "minLength": 1 },
-              "require": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
-              "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "layer-dependency"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "from": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "forbid": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "dirs",
+              "require"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "require-files"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "dirs": {
+                "type": "string",
+                "minLength": 1
+              },
+              "require": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "dirs"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "require-dirs"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "dirs": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "scope",
+              "allow"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "allow-files"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              },
+              "allow": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "deny": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "naming"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              },
+              "filePattern": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dirPattern": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "from",
+              "to"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "mirror"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "from": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "suffix": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "no-dangling-imports"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "no-import-cycles"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "exists": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         ]
@@ -114,23 +805,34 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean" },
-        "baseline": { "type": "string", "minLength": 1 }
+        "enabled": {
+          "type": "boolean"
+        },
+        "baseline": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "integrations": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "agentsMd": { "type": "boolean" },
+        "agentsMd": {
+          "type": "boolean"
+        },
         "ci": {
           "oneOf": [
-            { "type": "boolean" },
+            {
+              "type": "boolean"
+            },
             {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "enabled": { "type": "boolean" },
+                "enabled": {
+                  "type": "boolean"
+                },
                 "actionPins": {
                   "type": "object",
                   "description": "Map owner/repo to a version tag: floating major \"v1\" (auto-updates via upstream major tag) or exact \"v1.0.9\" (bumped by treewarden update-actions). SHA pins are not supported.",
@@ -144,8 +846,12 @@
             }
           ]
         },
-        "dependencyCruiser": { "type": "boolean" },
-        "hooks": { "type": "boolean" }
+        "dependencyCruiser": {
+          "type": "boolean"
+        },
+        "hooks": {
+          "type": "boolean"
+        }
       }
     }
   }

@@ -34,6 +34,26 @@ export function ruleSummaries(rules = []) {
         `\`${rule.id}\`: require ${rule.require.map((r) => '`' + r + '`').join(', ')} in \`${rule.dirs}\`` +
           (rule.exclude && rule.exclude.length ? ` (excluding \`${rule.exclude.join(', ')}\`)` : '')
       );
+    } else if (rule.type === 'dir-depth') {
+      out.push(`\`${rule.id}\`: max directory depth ${rule.max} for \`${rule.scope}\``);
+    } else if (rule.type === 'require-dirs') {
+      out.push(`\`${rule.id}\`: require directories ${rule.dirs.map((d) => '`' + d + '`').join(', ')}`);
+    } else if (rule.type === 'allow-files') {
+      out.push(
+        `\`${rule.id}\`: files in \`${rule.scope}\` must match ${rule.allow.map((g) => '`' + g + '`').join(', ')}` +
+          (rule.deny && rule.deny.length ? ` (deny: ${rule.deny.map((g) => '`' + g + '`').join(', ')})` : '')
+      );
+    } else if (rule.type === 'naming') {
+      const parts = [];
+      if (rule.filePattern) parts.push(`filePattern \`${rule.filePattern}\``);
+      if (rule.dirPattern) parts.push(`dirPattern \`${rule.dirPattern}\``);
+      out.push(`\`${rule.id}\`: naming in \`${rule.scope}\` — ${parts.join(', ')}`);
+    } else if (rule.type === 'mirror') {
+      out.push(`\`${rule.id}\`: files in \`${rule.from}\` must have mirrors under \`${rule.to}\` (suffix \`${rule.suffix}\`)`);
+    } else if (rule.type === 'no-dangling-imports') {
+      out.push(`\`${rule.id}\`: no dangling local imports under \`${rule.scope}\``);
+    } else if (rule.type === 'no-import-cycles') {
+      out.push(`\`${rule.id}\`: no import cycles under \`${rule.scope}\``);
     }
   }
   return out;
