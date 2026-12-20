@@ -62,24 +62,13 @@ const RESULT = (() => {
           );
         }
       } else if (rule.type === 'dir-depth') {
-        const scope = (rule.scope || '**').replace(/\/+$/, '');
+        const scope = rule.scope || '**';
         const dir = rel.slice(0, rel.lastIndexOf('/'));
-        const scopeDir = scope === '**' || scope === '' ? '' : scope;
-        if (scopeDir && !globToRegex(scopeDir).test(dir)) continue;
-        if (!scopeDir && scope !== '**') continue;
-        let dirDepth;
-        if (scopeDir && dir === scopeDir) continue;
-        else if (scopeDir && dir.startsWith(scopeDir + '/')) {
-          dirDepth = dir
-            .slice(scopeDir.length + 1)
-            .split('/')
-            .filter(Boolean).length;
-        } else if (!scopeDir) {
-          dirDepth = dir.split('/').filter(Boolean).length;
-        } else continue;
+        if (!dir || !globToRegex(scope).test(dir)) continue;
+        const dirDepth = dir.split('/').filter(Boolean).length;
         if (dirDepth > rule.max) {
           return deny(
-            `${rel} violates rules/${rule.id}: directory depth ${dirDepth} under "${scopeDir || '.'}" exceeds max ${rule.max}. Flatten the directory tree.`,
+            `${rel} violates rules/${rule.id}: directory depth ${dirDepth} exceeds max ${rule.max}. Flatten the directory tree.`,
           );
         }
       } else if (rule.type === 'allow-files') {
@@ -101,28 +90,17 @@ const RESULT = (() => {
         const scope = rule.scope || '**';
         const base = rel.slice(rel.lastIndexOf('/') + 1);
         if (!rule.filePattern && !rule.dirPattern) continue;
-        if (
-          rule.filePattern &&
-          !globToRegex(scope).test(rel) &&
-          !globToRegex(scope).test(rel.slice(0, rel.lastIndexOf('/')) || '.')
-        ) {
-          continue;
-        }
+        if (!globToRegex(scope).test(rel)) continue;
         if (rule.dirPattern) {
           const dir = rel.slice(0, rel.lastIndexOf('/'));
-          const fullDirMatch = globToRegex(rule.dirPattern).test(dir);
-          if (!fullDirMatch) {
-            const segments = dir.split('/').filter(Boolean);
-            const ok =
-              segments.length && globToRegex(rule.dirPattern).test(segments[segments.length - 1]);
-            if (!ok) {
-              return deny(
-                `${rel} violates rules/${rule.id}: directory "${dir || '.'}" does not match dirPattern "${rule.dirPattern}".`,
-              );
-            }
+          const leaf = dir.slice(dir.lastIndexOf('/') + 1);
+          if (leaf && !regexpFor(rule.dirPattern).test(leaf)) {
+            return deny(
+              `${rel} violates rules/${rule.id}: directory "${leaf}" does not match dirPattern "${rule.dirPattern}".`,
+            );
           }
         }
-        if (rule.filePattern && !globToRegex(rule.filePattern).test(base)) {
+        if (rule.filePattern && !regexpFor(rule.filePattern).test(base)) {
           return deny(
             `${rel} violates rules/${rule.id}: basename "${base}" does not match filePattern "${rule.filePattern}".`,
           );
@@ -454,6 +432,18 @@ function relativePath(file, cwd, root) {
     };
   }
   return { rel: null };
+}
+function regexpFor(pattern) {
+  const key = 're:' + pattern;
+  if (regexCache.has(key)) return regexCache.get(key);
+  let re;
+  try {
+    re = new RegExp(pattern);
+  } catch {
+    re = /$a^/; // never matches: invalid pattern should have been rejected by policy validation
+  }
+  regexCache.set(key, re);
+  return re;
 }
 function globToRegex(glob) {
   const g = toSlash(glob).replace(/^\.\//, '');
