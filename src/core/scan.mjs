@@ -69,6 +69,58 @@ export function layoutViolations(root, policy, files = listFiles(root)) {
 // Static string specifiers plus template literals with no interpolation (import(`./x`)).
 const IMPORT_SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)(?:['"]([^'"]+)['"]|`([^`$\\]+)`)/g;
 
+// Removes // and /* */ comments while keeping string/template contents intact, so
+// prose like "loaded from `.env`" in a comment is not mistaken for an import.
+function stripComments(src) {
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < src.length) {
+    const ch = src[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < src.length) {
+        out += src[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end === -1 ? src.length : end + 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+// Scans a source file for repo-local import specifiers (comments stripped).
+function scanImportSpecs(src) {
+  const clean = stripComments(src);
+  const out = [];
+  IMPORT_SPEC_RE.lastIndex = 0;
+  let m;
+  while ((m = IMPORT_SPEC_RE.exec(clean))) {
+    out.push({ spec: m[1] ?? m[2], line: clean.slice(0, m.index).split('\n').length });
+  }
+  return out;
+}
+
 function normalizePosixPath(p) {
   const parts = [];
   for (const seg of p.split('/')) {
@@ -128,15 +180,11 @@ export function boundaryViolations(root, policy, files = listFiles(root)) {
     } catch {
       continue;
     }
-    IMPORT_SPEC_RE.lastIndex = 0;
-    let m;
-    while ((m = IMPORT_SPEC_RE.exec(src))) {
-      const spec = m[1] ?? m[2];
+    for (const { spec, line } of scanImportSpecs(src)) {
       const target = resolveSpec(spec, file, aliases, modulesRoot);
       if (!target || !target.startsWith(prefix)) continue;
       const targetTail = target.slice(prefix.length).split('/')[0];
       if (targetTail && targetTail !== moduleName) {
-        const line = src.slice(0, m.index).split('\n').length;
         violations.push({
           rule: 'modules/cross-module',
           file,
@@ -269,6 +317,13 @@ function resolveConfigExtends(root, fromFile, ext) {
   return null;
 }
 
+// TypeScript ESM-style specifiers use ".js" for a ".ts"/".tsx" source file.
+const TS_EXT_REMAP = [
+  [/\.js$/, ['.ts', '.tsx']],
+  [/\.mjs$/, ['.mts']],
+  [/\.cjs$/, ['.cts']],
+];
+
 function resolveWithExt(root, base) {
   if (existsSync(join(root, base)) && !base.endsWith('/')) {
     try {
@@ -279,6 +334,14 @@ function resolveWithExt(root, base) {
   }
   for (const ext of RESOLVE_EXTS) {
     if (existsSync(join(root, base + ext))) return base + ext;
+  }
+  for (const [re, exts] of TS_EXT_REMAP) {
+    if (re.test(base)) {
+      const stem = base.replace(re, '');
+      for (const ext of exts) {
+        if (existsSync(join(root, stem + ext))) return stem + ext;
+      }
+    }
   }
   for (const idx of INDEX_FILES) {
     const candidate = `${base}/${idx}`;
@@ -334,11 +397,7 @@ export function buildImportGraph(root, policy, files = listFiles(root)) {
       continue;
     }
     const out = [];
-    IMPORT_SPEC_RE.lastIndex = 0;
-    let m;
-    while ((m = IMPORT_SPEC_RE.exec(src))) {
-      const spec = m[1] ?? m[2];
-      const line = src.slice(0, m.index).split('\n').length;
+    for (const { spec, line } of scanImportSpecs(src)) {
       const target = resolveImportTarget(root, spec, file, aliases);
       if (!target) continue;
       const resolved = fileSet.has(target) || existsSync(join(root, target));
@@ -436,15 +495,11 @@ export function ruleViolations(root, policy, files = listFiles(root)) {
         } catch {
           continue;
         }
-        IMPORT_SPEC_RE.lastIndex = 0;
-        let m;
-        while ((m = IMPORT_SPEC_RE.exec(src))) {
-          const spec = m[1] ?? m[2];
+        for (const { spec, line } of scanImportSpecs(src)) {
           const target = resolveRuleSpec(spec, file, aliases);
           if (!target) continue;
           const forbidGlob = rule.forbid.find((g) => matchesAny(target, [compileGlob(g)]));
           if (forbidGlob) {
-            const line = src.slice(0, m.index).split('\n').length;
             push(rule, ruleId, {
               file,
               line,
