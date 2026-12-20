@@ -8,8 +8,8 @@ One repo policy, every agent — a **project-tree model checker** and guardrail 
 
 ### What treewarden is — and is not
 
-- **Is:** a project-tree model checker. It checks where files live (`layout.allow` / `deny` / `ignore`), how directories are structured (depth limits, required files per directory, module boundaries, and `layer-dependency` import-path rules), that generated guard surfaces match the policy (drift), and that legacy violations stay frozen (ratchet).
-- **Is not:** a code-architecture analyzer, a semantic static analyzer, or a dependency-graph cycle checker. `rules[]` are project-tree model rules over paths and import specifiers, not a judgment about your design. (Optional dependency-cruiser integration is a separate, opt-in layer.)
+- **Is:** a project-tree model checker. It checks where files live (`layout.allow` / `deny` / `ignore`), how directories are structured (file/directory depth limits, required directories, required files per directory, allowed file names, naming patterns, tests mirror rules), module boundaries, import-path hygiene (dangling imports, import cycles, `layer-dependency` direction), that generated guard surfaces match the policy (drift), and that legacy violations stay frozen (ratchet).
+- **Is not:** a code-architecture analyzer or a semantic static analyzer. `rules[]` are project-tree model rules over paths and import specifiers, not a judgment about your design. (Optional dependency-cruiser integration is a separate, opt-in layer.)
 
 ## Why
 
@@ -52,7 +52,10 @@ The plugin ships the `treewarden` skill (setup + maintenance workflow). Hook enf
 | --- | --- |
 | `init [--preset P] [--language L] [--agent claude,cursor] [--no-hook] [--force]` | create `treewarden.json` from a preset and sync; `--no-hook` writes `integrations.hooks: false` (no hook files) |
 | `sync` | regenerate hooks (unless `integrations.hooks: false`), settings, workflow, AGENTS.md block, dependency-cruiser config |
-| `check [--verbose] [--audit]` | drift + layout + module boundaries + rules + ratchet; exit 1 on failure |
+| `check [--verbose] [--audit] [--format json]` | drift + layout + module boundaries + rules + ratchet; exit 1 on failure (`warn` rules listed but do not fail) |
+| `why <path> [--json]` | explain layout allow/deny/ignore matches, module membership, alias matches, matching rules, and current violations for a path |
+| `tree [path] [--json]` | print the directory tree respecting ignore rules, optionally under a subpath |
+| `model [--json]` | print the project-tree model: policy summary, depth stats, aliases, rules, import graph stats |
 | `ratchet --update [--full]` | freeze current violations in `.treewarden/baseline.json`; shrink-only once a baseline exists, `--full` to also freeze new ones and regenerate old baselines |
 | `audit [dir] [--strict]` | walk a directory tree for repos with policies and print a pass table |
 | `update-actions [--only owner/repo]` | resolve latest semver tag of each exact/legacy pinned action via `git ls-remote`, rewrite `treewarden.json` to the latest tag string, then sync; floating major tags (`v1`) are left unchanged |
@@ -97,13 +100,24 @@ The normalized policy file is the single source of truth. Schema: [`schema/treew
 
 Optional array of scoped **project-tree model rules** (default `[]`) — path/import-specifier constraints over the tree, not a code-architecture analysis. Every rule needs a unique non-empty `id` (used in violations as `rules/<id>`) and a `type`:
 
-- `depth` — `{ "scope": "**", "max": 8 }`: scanned files matching `scope` may have at most `max` path segments (`file.split('/').length <= max`).
-- `layer-dependency` — `{ "from": ["src/ui/**"], "forbid": ["src/data/**"] }`: JS/TS files matching `from` may not import (static, `require`, or non-interpolating template literal) a repo-relative path matching `forbid`. Relative imports resolve against the importing file's directory; alias imports resolve through `modules.aliases`; the target file need not exist. Violations carry a `line`.
-- `require-files` — `{ "dirs": "src/server/domains/*", "require": ["manifest.ts", "definitions.ts"], "exclude": ["src/server/domains/shared"] }`: every scanned directory matching `dirs` and not `exclude` must contain each relative path in `require`.
+Common optional fields on every rule: `severity` (`"error"` default, or `"warn"` — reported by `check` but non-blocking and not frozen by ratchet), `exclude` (glob list of paths the rule skips), `when` (`{ "exists": "<glob>" | ["<glob>", ...] }` — apply the rule only when at least one scanned file matches).
 
-Exceptions may use `"rule": "rules"` (all rule violations) or `"rule": "rules/<id>"` (one rule). Rule violations are keyed by their `rules/<id>` prefix in the ratchet baseline, so legacy ones can be frozen and only new ones block. The write-guard enforces `depth` and `layer-dependency` (same exceptions apply); `require-files` is checked by `check`/CI only. The generated `AGENTS.md` block lists configured rules.
+- `depth` — `{ "scope": "**", "max": 8 }`: scanned files matching `scope` may have at most `max` path segments (`file.split('/').length <= max`).
+- `dir-depth` — `{ "scope": "src/**", "max": 5 }`: scanned directories matching `scope` may have at most `max` path segments.
+- `layer-dependency` — `{ "from": ["src/ui/**"], "forbid": ["src/data/**"] }`: JS/TS files matching `from` may not import (static, `require`, or non-interpolating template literal) a repo-relative path matching `forbid`. Relative imports resolve against the importing file's directory; alias imports resolve through `modules.aliases` (or tsconfig `paths`); the target file need not exist. Violations carry a `line`.
+- `require-files` — `{ "dirs": "src/server/domains/*", "require": ["manifest.ts", "definitions.ts"], "exclude": ["src/server/domains/shared"] }`: every scanned directory matching `dirs` and not `exclude` must contain each relative path in `require`.
+- `require-dirs` — `{ "dirs": ["src/server/domains", "tests"] }`: each glob must match at least one existing directory.
+- `allow-files` — `{ "scope": "src/server/domains/*", "allow": ["manifest.ts", "definitions.ts", "handlers*.ts"], "deny": ["*.tmp"] }`: direct child files in matched directories must match `allow` (and not `deny`).
+- `naming` — `{ "scope": "src/**", "filePattern": "^[a-z0-9][a-z0-9.-]*\\.ts$", "dirPattern": "^[a-z0-9-]+$" }`: basename must match `filePattern`, parent directory name must match `dirPattern` (regex strings; at least one required).
+- `mirror` — `{ "from": "src/**", "to": "tests", "suffix": ".test" }`: each JS/TS file matched by `from` (directory glob ending in `**`) must have a mirror file `<to>/<relPathNoExt><suffix><ext>`; `to` is a single directory prefix.
+- `no-dangling-imports` — `{ "scope": "src/**" }`: every repo-local import (relative or alias) must resolve to an existing file (extension/index resolution: `.ts/.tsx/.js/.mjs/.cjs/.jsx/.json` and `index.*`; tsconfig `extends` chain and JSONC supported).
+- `no-import-cycles` — `{ "scope": "src/**" }`: no cycle in the resolved local import graph within scope (one violation per strongly connected component). Type-only imports (`import type`, `export type`, all-`type` named bindings, `import("...").T` type expressions) are erased at runtime and ignored by default; set `"includeTypeOnly": true` to count them.
+
+Exceptions may use `"rule": "rules"` (all rule violations) or `"rule": "rules/<id>"` (one rule). Rule violations are keyed by their `rules/<id>` prefix in the ratchet baseline, so legacy ones can be frozen and only new ones block. The write-guard enforces `depth`, `dir-depth`, `layer-dependency`, `require-files` (existence-independent path/depth checks only), `allow-files` and `naming`; `require-dirs`, `mirror`, `no-dangling-imports`, `no-import-cycles` and `require-files` directory checks are checked by `check`/CI only. The generated `AGENTS.md` block lists configured rules.
 
 Glob semantics: `*` matches one path segment, `**` matches any depth (zero or more directories), `?` matches one character. `init` writes `$schema` pinned to the `v1` tag: `https://raw.githubusercontent.com/vmoranv/treewarden/v1/schema/treewarden.schema.json` — a prompt to accept upstream schema evolution inside major v1, not to edit it.
+
+`modules.isolated`: `true` (default) forbids every cross-module import under `modules.root` (`modules/cross-module`); `"public-api"` allows cross-module imports only when they resolve to the target module's public entry (`<module>/index.*` or the module directory `@modules/<module>`), flagging deep imports into internal files as `modules/deep-import` (the write-guard and dependency-cruiser follow the same rule); `false` disables module boundary scanning.
 
 `modules.aliases` maps import prefixes to repo-relative directories; module boundary scanning (`check` and the write-guard) resolves alias imports, not only relative ones, so cross-module imports through `@modules/...` are caught too. When `modules.aliases` is omitted from `treewarden.json`, it is auto-derived at load time from `tsconfig.json` `compilerOptions.paths` entries of the form `"<prefix>/*": ["./<dir>/*"]` (other path shapes, and a missing/invalid `tsconfig.json`, are ignored); an explicit `modules.aliases` object replaces the derived map, including `{}` which disables derivation.
 
@@ -124,7 +138,7 @@ Validation is strict: `version: 1`, unknown top-level or nested keys, wrong type
 | CI | `.github/workflows/treewarden.yml` + root `action.yml` | runs `treewarden check` on every push/PR: drift, new violations, ratchet; action pins in `integrations.ci.actionPins` (version tags: floating `v1` auto-updates, exact `v1.0.9` refreshed with `treewarden update-actions`) |
 | AGENTS.md | generated block in `AGENTS.md` | tells the model the allowed layout, protected files, how to verify, and lists only the generated files applicable to the configured `agents` and `integrations` (`.claude/**` for `claude`, `.cursor/**` for `cursor`, `.github/workflows/treewarden.yml` for `ci`, `.dependency-cruiser.cjs` for `dependencyCruiser`, plus the `AGENTS.md` block itself) |
 | dependency-cruiser (optional) | `.dependency-cruiser.cjs` | cross-module imports (relative and via `modules.aliases`) at dependency-graph level |
-| project-tree model rules | write-guard + `check` | `rules[]` `depth` and `layer-dependency` are enforced by the guard; `require-files` by `check`/CI only; all frozen by ratchet |
+| project-tree model rules | write-guard + `check` | `depth`, `dir-depth`, `layer-dependency`, `allow-files`, `naming` enforced by the guard; `require-files`, `require-dirs`, `mirror`, `no-dangling-imports`, `no-import-cycles` by `check`/CI only; all frozen by ratchet |
 
 The guard resolves repo-relative paths from its own location (`.claude/hooks/` or `.cursor/hooks/`), canonicalizes with `realpathSync.native` (blocking `..`/symlink escapes out of the repo), reads `content`, `new_string`, `new_source` and `edits[].new_string`, ignores non-file tools (`Bash`, Shell, etc.) and fails closed with exit code 2 on malformed stdin. It checks protection before ignore and applies layout exceptions without disabling module isolation. A matched path is skipped when `layout.ignore` matches it or when the repo root's `.gitignore` ignores it; the guard reads `.gitignore` from the repo root at runtime, so editing it takes effect on the next tool call with no re-`sync`. `.gitignore` rules are evaluated in order with last match winning, `!` negation, leading `/`, trailing `/` directory matches, and `**`; nested `.gitignore` files are not supported. Hook files are generated into the repo and are typically committed, so they apply to every contributor using that agent; if a repo disables hooks (`integrations.hooks: false`), no hook files are written and CI `check` is the enforcement layer.
 

@@ -358,3 +358,78 @@ test('guard enforces layer-dependency rules including alias imports', () => {
   assert.equal(allowed.code, 0, allowed.stderr);
   assert.equal(allowed.stdout, '');
 });
+
+test('guard enforces naming (regex), allow-files and dir-depth from treewarden.json rules', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.rules = [
+    { id: 'dir-name', type: 'naming', scope: 'src/**', dirPattern: '^[a-z0-9-]+$' },
+    { id: 'only-ts', type: 'allow-files', scope: 'src/dom/**', allow: ['*.ts'], deny: ['*.tmp'] },
+    { id: 'dd', type: 'dir-depth', scope: 'src/**', max: 3 },
+  ];
+  writeFileSync(file, JSON.stringify(p, null, 2));
+
+  const badDir = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/Bad_Dir/app.ts'), content: '' },
+  });
+  assert.equal(badDir.code, 0, badDir.stderr);
+  assert.equal(JSON.parse(badDir.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(JSON.parse(badDir.stdout).hookSpecificOutput.permissionDecisionReason, /dir-name/);
+
+  const goodDir = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/good-dir/app.ts'), content: '' },
+  });
+  assert.equal(goodDir.code, 0, goodDir.stderr);
+  assert.equal(goodDir.stdout, '');
+
+  const deniedFile = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/dom/data.tmp'), content: '' },
+  });
+  assert.equal(JSON.parse(deniedFile.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(JSON.parse(deniedFile.stdout).hookSpecificOutput.permissionDecisionReason, /only-ts/);
+
+  const deep = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: { file_path: join(root, 'src/a/b/c/d/app.ts'), content: '' },
+  });
+  assert.equal(JSON.parse(deep.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(JSON.parse(deep.stdout).hookSpecificOutput.permissionDecisionReason, /dd/);
+});
+
+test('guard with modules.isolated "public-api" allows @modules/<m> index and denies deep imports', () => {
+  const root = setupRepo('claude');
+  const file = join(root, 'treewarden.json');
+  const p = JSON.parse(readFileSync(file, 'utf8'));
+  p.modules.alias = undefined;
+  p.modules.isolated = 'public-api';
+  p.modules.aliases = { '@modules': 'src/modules' };
+  writeFileSync(file, JSON.stringify(p, null, 2));
+  mkdirSync(join(root, 'src/modules/a'), { recursive: true });
+  mkdirSync(join(root, 'src/modules/b'), { recursive: true });
+
+  const ok = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: {
+      file_path: join(root, 'src/modules/a/x.ts'),
+      content: "import { pub } from '@modules/b';\n",
+    },
+  });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(ok.stdout, '');
+
+  const deep = runGuard(root, 'claude', {
+    tool_name: 'Write',
+    tool_input: {
+      file_path: join(root, 'src/modules/a/x.ts'),
+      content: "import { deep } from '@modules/b/internal';\n",
+    },
+  });
+  assert.equal(deep.code, 0, deep.stderr);
+  const dOut = JSON.parse(deep.stdout);
+  assert.equal(dOut.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(dOut.hookSpecificOutput.permissionDecisionReason, /public API/);
+});

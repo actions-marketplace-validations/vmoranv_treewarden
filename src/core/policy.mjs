@@ -338,7 +338,19 @@ function normalizeCi(value) {
   return { enabled: value.enabled !== false, actionPins };
 }
 
-const RULE_TYPES = ['depth', 'layer-dependency', 'require-files'];
+const RULE_TYPES = [
+  'depth',
+  'dir-depth',
+  'layer-dependency',
+  'require-files',
+  'require-dirs',
+  'allow-files',
+  'naming',
+  'mirror',
+  'no-dangling-imports',
+  'no-import-cycles',
+];
+const RULE_SEVERITIES = ['error', 'warn'];
 
 function normalizeRuleGlob(value, label) {
   if (typeof value !== 'string' || !value.trim()) {
@@ -352,6 +364,47 @@ function normalizeRuleGlobArray(value, label) {
     throw new Error(`treewarden.json: ${label} must be a non-empty array of glob strings`);
   }
   return value.map((v, i) => normalizeRuleGlob(v, `${label}[${i}]`));
+}
+
+const RULE_COMMON_KEYS = ['id', 'type', 'severity', 'exclude', 'when'];
+
+function normalizeRuleExclude(value, label) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || !v.trim())) {
+    throw new Error(`treewarden.json: ${label} must be an array of glob strings`);
+  }
+  return value.map((v, i) => normalizeRuleGlob(v, `${label}[${i}]`));
+}
+
+function normalizeRuleWhen(value, label) {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`treewarden.json: ${label} must be an object`);
+  }
+  rejectUnknownKeys(value, ['exists'], label);
+  const out = {};
+  if (value.exists !== undefined) {
+    if (typeof value.exists === 'string') {
+      out.exists = normalizeRuleGlob(value.exists, `${label}.exists`);
+    } else if (Array.isArray(value.exists) && value.exists.length) {
+      out.exists = value.exists.map((v, i) => normalizeRuleGlob(v, `${label}.exists[${i}]`));
+    } else {
+      throw new Error(`treewarden.json: ${label}.exists must be a glob string or non-empty array`);
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeRuleRegex(value, label) {
+  if (typeof value !== 'string' || !value) {
+    throw new Error(`treewarden.json: ${label} must be a non-empty regex string`);
+  }
+  try {
+    new RegExp(value);
+  } catch {
+    throw new Error(`treewarden.json: ${label} must be a valid regular expression`);
+  }
+  return value;
 }
 
 function normalizeRules(value) {
@@ -378,20 +431,29 @@ function normalizeRules(value) {
     if (typeof type !== 'string' || !RULE_TYPES.includes(type)) {
       throw new Error(`treewarden.json: ${label}.type must be one of ${RULE_TYPES.join(', ')}`);
     }
-    if (type === 'depth') {
-      rejectUnknownKeys(raw, ['id', 'type', 'max', 'scope'], label);
+    if (raw.severity !== undefined && !RULE_SEVERITIES.includes(raw.severity)) {
+      throw new Error(`treewarden.json: ${label}.severity must be one of ${RULE_SEVERITIES.join(', ')}`);
+    }
+    const severity = raw.severity === undefined ? 'error' : raw.severity;
+    const exclude = normalizeRuleExclude(raw.exclude, `${label}.exclude`);
+    const when = normalizeRuleWhen(raw.when, `${label}.when`);
+    const base = { id, type, severity };
+    if (exclude.length) base.exclude = exclude;
+    if (when) base.when = when;
+    if (type === 'depth' || type === 'dir-depth') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'max', 'scope'], label);
       if (!Number.isInteger(raw.max) || raw.max < 1) {
         throw new Error(`treewarden.json: ${label}.max must be an integer >= 1`);
       }
       const scope = raw.scope === undefined ? '**' : normalizeRuleGlob(raw.scope, `${label}.scope`);
-      out.push({ id, type, max: raw.max, scope });
+      out.push({ ...base, max: raw.max, scope });
     } else if (type === 'layer-dependency') {
-      rejectUnknownKeys(raw, ['id', 'type', 'from', 'forbid'], label);
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'from', 'forbid'], label);
       const from = normalizeRuleGlobArray(raw.from, `${label}.from`);
       const forbid = normalizeRuleGlobArray(raw.forbid, `${label}.forbid`);
-      out.push({ id, type, from, forbid });
-    } else {
-      rejectUnknownKeys(raw, ['id', 'type', 'dirs', 'require', 'exclude'], label);
+      out.push({ ...base, from, forbid });
+    } else if (type === 'require-files') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'dirs', 'require'], label);
       if (typeof raw.dirs !== 'string' || !raw.dirs.trim()) {
         throw new Error(`treewarden.json: ${label}.dirs must be a non-empty glob string`);
       }
@@ -400,9 +462,63 @@ function normalizeRules(value) {
         throw new Error(`treewarden.json: ${label}.require must be a non-empty array of non-empty strings`);
       }
       const require = raw.require.map((r) => normalizeRelativePath(r, `${label}.require`));
-      const exclude =
-        raw.exclude === undefined ? [] : normalizeRuleGlobArray(raw.exclude, `${label}.exclude`);
-      out.push({ id, type, dirs, require, exclude });
+      out.push({ ...base, dirs, require, exclude });
+    } else if (type === 'require-dirs') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'dirs'], label);
+      if (raw.dirs === undefined) {
+        throw new Error(`treewarden.json: ${label}.dirs must be an array of glob strings`);
+      }
+      const dirs = normalizeRuleGlobArray(raw.dirs, `${label}.dirs`);
+      out.push({ ...base, dirs });
+    } else if (type === 'allow-files') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'scope', 'allow', 'deny'], label);
+      if (typeof raw.scope !== 'string' || !raw.scope.trim()) {
+        throw new Error(`treewarden.json: ${label}.scope must be a non-empty glob string`);
+      }
+      const scope = normalizeRuleGlob(raw.scope, `${label}.scope`);
+      const allow = normalizeRuleGlobArray(raw.allow, `${label}.allow`);
+      const deny = raw.deny === undefined ? [] : normalizeRuleGlobArray(raw.deny, `${label}.deny`);
+      out.push({ ...base, scope, allow, deny });
+    } else if (type === 'naming') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'scope', 'filePattern', 'dirPattern'], label);
+      if (raw.filePattern === undefined && raw.dirPattern === undefined) {
+        throw new Error(`treewarden.json: ${label} needs filePattern and/or dirPattern`);
+      }
+      const scope = raw.scope === undefined ? '**' : normalizeRuleGlob(raw.scope, `${label}.scope`);
+      const rule = { ...base, scope };
+      if (raw.filePattern !== undefined) {
+        rule.filePattern = normalizeRuleRegex(raw.filePattern, `${label}.filePattern`);
+      }
+      if (raw.dirPattern !== undefined) {
+        rule.dirPattern = normalizeRuleRegex(raw.dirPattern, `${label}.dirPattern`);
+      }
+      out.push(rule);
+    } else if (type === 'mirror') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'from', 'to', 'suffix'], label);
+      const from = normalizeRuleGlob(raw.from, `${label}.from`);
+      const to = normalizeRuleGlob(raw.to, `${label}.to`);
+      if (!from.endsWith('**')) {
+        throw new Error(`treewarden.json: ${label}.from must be a directory glob ending with "**"`);
+      }
+      if (to.endsWith('**') || to.includes('*')) {
+        throw new Error(`treewarden.json: ${label}.to must be a single directory prefix without globs`);
+      }
+      const suffix = raw.suffix === undefined ? '.test' : raw.suffix;
+      if (typeof suffix !== 'string' || !suffix) {
+        throw new Error(`treewarden.json: ${label}.suffix must be a non-empty string`);
+      }
+      out.push({ ...base, from, to, suffix });
+    } else if (type === 'no-import-cycles') {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'scope', 'includeTypeOnly'], label);
+      if (raw.includeTypeOnly !== undefined && typeof raw.includeTypeOnly !== 'boolean') {
+        throw new Error(`treewarden.json: ${label}.includeTypeOnly must be a boolean`);
+      }
+      const scope = raw.scope === undefined ? '**' : normalizeRuleGlob(raw.scope, `${label}.scope`);
+      out.push({ ...base, scope, ...(raw.includeTypeOnly === true ? { includeTypeOnly: true } : {}) });
+    } else {
+      rejectUnknownKeys(raw, [...RULE_COMMON_KEYS, 'scope'], label);
+      const scope = raw.scope === undefined ? '**' : normalizeRuleGlob(raw.scope, `${label}.scope`);
+      out.push({ ...base, scope });
     }
     seen.add(id);
   }
@@ -497,13 +613,14 @@ export function normalizePolicy(raw, ctx = {}) {
   if (raw.modules !== undefined) {
     assertObject(raw.modules, 'modules');
     rejectUnknownKeys(raw.modules, ['root', 'isolated', 'aliases'], 'modules');
-    if (raw.modules.isolated !== undefined && typeof raw.modules.isolated !== 'boolean') {
-      throw new Error('treewarden.json: modules.isolated must be a boolean');
+    const iso = raw.modules.isolated;
+    if (iso !== undefined && iso !== true && iso !== false && iso !== 'public-api') {
+      throw new Error('treewarden.json: modules.isolated must be a boolean or "public-api"');
     }
   }
   const modules = { ...preset.modules, ...(raw.modules || {}) };
   modules.root = normalizeRelativePath(modules.root, 'modules.root');
-  modules.isolated = modules.isolated !== false;
+  modules.isolated = modules.isolated === 'public-api' ? 'public-api' : modules.isolated !== false;
   modules.aliases = normalizeAliases(raw.modules?.aliases ?? ctx.aliases ?? {}, 'modules.aliases');
 
   if (raw.guard !== undefined) {
